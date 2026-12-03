@@ -62,6 +62,7 @@ Restart Home Assistant or reload the REST configuration. The sensor appears as `
 
 - Dates use the family's time zone.
 - Task counts come from the parent dashboard, so skipped copies are left out.
+- `tasks_done_today` counts tasks finished today, including those still waiting for approval (also counted in `tasks_waiting_approval`).
 - `next_events` holds up to 5 occurrences from today over the next 7 days, soonest first.
 
 ## Errors

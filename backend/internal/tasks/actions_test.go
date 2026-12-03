@@ -519,6 +519,62 @@ func TestStaleVersionAndUnassignedMembers(t *testing.T) {
 	}
 }
 
+// Approving one person's copy moves the shared task version, so a parent approving a list of
+// copies in a row still holds the version from before the first decision.
+func TestDecisionsOnOtherCopiesDoNotConflict(t *testing.T) {
+	f := newFixture(t)
+	first := addChildMember(t, f, f.a.FamilyID)
+	second := addChildMember(t, f, f.a.FamilyID)
+	tk := newActionTask(t, f, true, first.memberID, second.memberID)
+
+	done := runAction(t, f, first, tk.ID, "complete", nil, tk.Version)
+	loaded := runAction(t, f, second, tk.ID, "complete", nil, done.Version)
+
+	runAction(t, f, f.parent, tk.ID, "approve", memberBody(first.memberID), loaded.Version)
+	runAction(t, f, f.parent, tk.ID, "reject",
+		map[string]any{"member_id": second.memberID, "note": "Try again"}, loaded.Version)
+	if c := readCopy(t, f, tk.ID, first.memberID); c.status != statusApproved {
+		t.Errorf("first copy = %s, want approved", c.status)
+	}
+	if c := readCopy(t, f, tk.ID, second.memberID); c.status != statusRejected {
+		t.Errorf("second copy = %s, want rejected", c.status)
+	}
+
+	// The copy itself still stops a second decision.
+	rec := f.do(t, f.parent, http.MethodPost, actionPath(tk.ID, "approve"),
+		memberBody(first.memberID), ifMatch(loaded.Version))
+	expectError(t, rec, http.StatusConflict, "invalid_transition")
+	rec = f.do(t, f.parent, http.MethodPost, actionPath(tk.ID, "approve"),
+		memberBody(first.memberID), map[string]string{"If-Match": "nope"})
+	expectStatus(t, rec, http.StatusBadRequest)
+}
+
+func TestApprovingOccurrencesOfOneSeriesInARow(t *testing.T) {
+	f := newFixture(t)
+	child := addChildMember(t, f, f.a.FamilyID)
+	rep := createRepeat(t, f, f.parent, "Walk dog", "2026-10-10", child.memberID)
+	days := []string{"2026-10-10", "2026-10-11", "2026-10-12"}
+	occ := make([]string, len(days))
+	for i, day := range days {
+		occ[i] = occurrenceOn(t, f, rep.DefinitionID, day)
+		execSQL(t, f.db,
+			`UPDATE task_occurrence_assignees SET status = 'submitted', completed_at = '2026-10-10 09:00:00.000+00:00'
+			 WHERE task_occurrence_id = ? AND family_member_id = ?`,
+			occ[i], child.memberID)
+	}
+	var version int
+	if err := f.db.QueryRow(`SELECT version FROM task_definitions WHERE id = ?`, rep.DefinitionID).Scan(&version); err != nil {
+		t.Fatalf("read version: %v", err)
+	}
+
+	for _, id := range occ {
+		runAction(t, f, f.parent, id, "approve", memberBody(child.memberID), version)
+		if c := readCopy(t, f, id, child.memberID); c.status != statusApproved {
+			t.Errorf("copy of %s = %s, want approved", id, c.status)
+		}
+	}
+}
+
 func TestMissedOccurrenceReopenGetsNewGracePeriod(t *testing.T) {
 	f := newFixture(t)
 	child := addChildMember(t, f, f.a.FamilyID)

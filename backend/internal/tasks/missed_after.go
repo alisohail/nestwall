@@ -69,5 +69,37 @@ func occurrenceExpiry(due time.Time, zone *time.Location, graceMinutes *int, cut
 	default:
 		return nil
 	}
+
 	return &expires
+}
+
+func taskExpiry(due time.Time, zone *time.Location, mode *string, graceMinutes *int, cutoff *MissedAfter) *time.Time {
+	if mode != nil && *mode == "end_of_day" {
+		local := due.In(zone)
+		expires := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, zone).UTC()
+		return &expires
+	}
+	if mode != nil && *mode == "family" {
+		graceMinutes = nil
+	}
+	return occurrenceExpiry(due, zone, graceMinutes, cutoff)
+}
+
+func validateExpiryMode(mode *string, minutes *int) error {
+	if mode == nil {
+		return nil
+	}
+	switch *mode {
+	case "family", "end_of_day":
+		if minutes != nil {
+			return &FieldError{Field: "expires_after_minutes", Reason: "conflicts_with_expiry_mode"}
+		}
+	case "duration":
+		if minutes == nil {
+			return &FieldError{Field: "expires_after_minutes", Reason: "required"}
+		}
+	default:
+		return &FieldError{Field: "expiry_mode", Reason: "invalid"}
+	}
+	return nil
 }

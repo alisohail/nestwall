@@ -1,4 +1,4 @@
-import { buildRule, defaultRepeat, previewDates, repeatProblem, RepeatState } from './recurrence';
+import { buildRule, defaultRepeat, parseRule, previewDates, repeatProblem, RepeatState } from './recurrence';
 
 describe('recurrence', () => {
   const start = '2026-10-09'; // Friday
@@ -6,6 +6,41 @@ describe('recurrence', () => {
   function state(patch: Partial<RepeatState>): RepeatState {
     return { ...defaultRepeat(start), ...patch };
   }
+
+  it('loads all builder patterns without changing their rules', () => {
+    const patterns: Partial<RepeatState>[] = [
+      { freq: 'daily', interval: 3, ends: 'count', endCount: 7 },
+      { freq: 'weekly', interval: 2, weekdays: [1, 3], ends: 'date', endDate: '2026-12-01' },
+      { freq: 'monthly', monthlyMode: 'day', monthDay: 15 },
+      { freq: 'monthly', monthlyMode: 'nth', nth: 5, nthWeekday: 2 },
+      { freq: 'monthly', monthlyMode: 'last' },
+      { freq: 'yearly', interval: 2 },
+    ];
+    for (const pattern of patterns) {
+      const rule = buildRule(state(pattern), start);
+      expect(rule).not.toBeNull();
+      const parsed = parseRule(rule!, start);
+      expect(parsed).not.toBeNull();
+      expect(buildRule(parsed!, start)).toBe(rule);
+    }
+  });
+
+  it('loads rules with implicit defaults', () => {
+    expect(parseRule('FREQ=DAILY', start)).toEqual(state({ freq: 'daily' }));
+    expect(parseRule('FREQ=WEEKLY', start)?.weekdays).toEqual([5]);
+    expect(parseRule('FREQ=MONTHLY', start)?.monthDay).toBe(9);
+  });
+
+  it('does not silently simplify advanced rules', () => {
+    for (const rule of [
+      'FREQ=DAILY;BYDAY=MO',
+      'FREQ=WEEKLY;WKST=SU;BYDAY=MO',
+      'FREQ=MONTHLY;BYMONTHDAY=1,15',
+      'FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1',
+      'FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=1',
+      'FREQ=DAILY;UNTIL=20261201T120000Z',
+    ]) expect(parseRule(rule, start)).toBeNull();
+  });
 
   it('builds no rule when the task does not repeat', () => {
     expect(buildRule(defaultRepeat(start), start)).toBeNull();

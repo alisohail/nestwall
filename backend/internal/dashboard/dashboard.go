@@ -49,7 +49,8 @@ type Response struct {
 }
 
 // Summary holds the counts shown at the top of the dashboard.
-// TodayTotal leaves out skipped copies. TodayDone counts approved copies due today.
+// TodayTotal leaves out skipped copies. TodayDone counts copies due today that the person has
+// finished: approved, or submitted and waiting for a parent. The person counts use the same rule.
 // Overdue counts to_do copies whose occurrence is past_due. WaitingApproval counts submitted copies.
 // WaitingRewards counts pending reward requests. PointsWeek sums the points earned this week by
 // the people in People.
@@ -241,7 +242,7 @@ func (h *Handlers) summary(ctx context.Context, familyID, today string) (Summary
 	err := h.db.QueryRowContext(ctx,
 		`SELECT
 			COALESCE(SUM(CASE WHEN o.due_date = ? AND oa.status != 'skipped' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN o.due_date = ? AND oa.status = 'approved' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN o.due_date = ? AND oa.status IN ('approved', 'submitted') THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN oa.status = 'to_do' AND o.status = 'past_due' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN oa.status = 'submitted' THEN 1 ELSE 0 END), 0)
 		`+copyBase,
@@ -291,9 +292,9 @@ func (h *Handlers) people(ctx context.Context, familyID, today, weekStart, weekE
 	rows, err := h.db.QueryContext(ctx,
 		`SELECT fm.id, u.display_name, fm.colour, `+avatarSQL+`,
 		        COALESCE(SUM(CASE WHEN d.id IS NOT NULL AND o.due_date = ? THEN 1 ELSE 0 END), 0),
-		        COALESCE(SUM(CASE WHEN d.id IS NOT NULL AND o.due_date = ? AND oa.status = 'approved' THEN 1 ELSE 0 END), 0),
+		        COALESCE(SUM(CASE WHEN d.id IS NOT NULL AND o.due_date = ? AND oa.status IN ('approved', 'submitted') THEN 1 ELSE 0 END), 0),
 		        COALESCE(COUNT(d.id), 0),
-		        COALESCE(SUM(CASE WHEN d.id IS NOT NULL AND oa.status = 'approved' THEN 1 ELSE 0 END), 0)
+		        COALESCE(SUM(CASE WHEN d.id IS NOT NULL AND oa.status IN ('approved', 'submitted') THEN 1 ELSE 0 END), 0)
 		   FROM family_members fm
 		   JOIN users u ON u.id = fm.user_id
 		   JOIN roles r ON r.id = fm.role_id

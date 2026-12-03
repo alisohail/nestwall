@@ -164,16 +164,14 @@
           </div>
         </div>
 
-        @if (!editing) {
+        @if (repeatEditable()) {
           <div class="field">
             <span class="field-label">{{ 'tasks.form.repeat' | transloco }}</span>
             <app-repeat-builder [(state)]="repeat" [startDate]="dueDate()" />
-            <span class="hint">{{ 'tasks.form.repeat_hint' | transloco }}</span>
+            <span class="hint">{{ (editing ? 'tasks.form.repeat_edit_hint' : 'tasks.form.repeat_hint') | transloco }}</span>
           </div>
-        } @else if (task()?.repeats) {
-          <p class="hint">{{ 'tasks.form.edit_scope_note' | transloco }}</p>
         } @else {
-          <p class="hint">{{ 'tasks.form.repeat_edit_note' | transloco }}</p>
+          <app-banner tone="warning">{{ 'tasks.form.repeat_edit_unsupported' | transloco }}</app-banner>
         }
       </section>
 
@@ -185,16 +183,23 @@
         <p class="small muted intro">{{ 'tasks.form.past_due_intro' | transloco }}</p>
         <div class="grid">
           <div class="field">
-            <span class="field-label">{{ 'tasks.form.expiry' | transloco }}</span>
-            <div class="row">
-              <input class="input num" type="number" min="1" formControlName="expires_value" [attr.aria-label]="'tasks.form.expiry' | transloco" />
-              <select class="select unit" formControlName="expires_unit" [attr.aria-label]="'tasks.form.expiry' | transloco">
-                @for (u of expiryUnits; track u) {
-                  <option [value]="u">{{ 'tasks.form.units.' + u | transloco }}</option>
-                }
-              </select>
-            </div>
-            <span class="hint">{{ 'tasks.form.expiry_hint' | transloco }}</span>
+            <label class="field-label" for="task-expiry-mode">{{ 'tasks.form.expiry_mode' | transloco }}</label>
+            <select id="task-expiry-mode" class="select" formControlName="expiry_mode">
+              <option value="duration">{{ 'tasks.form.expiry_duration' | transloco }}</option>
+              <option value="end_of_day">{{ 'tasks.form.expiry_end_of_day' | transloco }}</option>
+              <option value="family">{{ 'tasks.form.expiry_family' | transloco }}</option>
+            </select>
+            @if (formValue().expiry_mode === 'duration') {
+              <div class="row">
+                <input class="input num" type="number" min="1" formControlName="expires_value" [attr.aria-label]="'tasks.form.expiry' | transloco" />
+                <select class="select unit" formControlName="expires_unit" [attr.aria-label]="'tasks.form.expiry' | transloco">
+                  @for (u of expiryUnits; track u) {
+                    <option [value]="u">{{ 'tasks.form.units.' + u | transloco }}</option>
+                  }
+                </select>
+              </div>
+            }
+            <span class="hint">{{ (formValue().expiry_mode === 'end_of_day' ? 'tasks.form.expiry_end_hint' : formValue().expiry_mode === 'family' ? 'tasks.form.expiry_family_hint' : 'tasks.form.expiry_hint') | transloco }}</span>
           </div>
 
           <div class="field">

@@ -31,6 +31,7 @@ import {
 } from './tasks.format';
 import { ChecklistItem, TaskCategory, TaskListItem, TaskStatus, TaskTabCounts } from './tasks.models';
 import { TasksService } from './tasks.service';
+import { BonusComponent } from '../bonus/bonus.component';
 
 const PAGE_SIZE = 20;
 
@@ -53,6 +54,7 @@ interface ViewTarget {
         RemovePersonConfirmComponent,
         TaskConfirmComponent,
         TaskDetailComponent,
+        BonusComponent,
     ],
     templateUrl: './tasks.component.html',
     changeDetection: ChangeDetectionStrategy.Eager,
@@ -83,6 +85,7 @@ export class TasksComponent {
   tabCounts = signal<TaskTabCounts | null>(null);
   memberFilter = signal('');
   tab = signal<TaskTab>('today');
+  bonusTab = signal(false);
   categoryFilter = signal('');
 
   viewing = signal<ViewTarget | null>(null);
@@ -109,6 +112,7 @@ export class TasksComponent {
   constructor() {
     const params = this.route.snapshot.queryParamMap;
     const fromTab = params.get('tab');
+    this.bonusTab.set(fromTab === 'bonus');
     if (fromTab && (TASK_TABS as string[]).includes(fromTab)) this.tab.set(fromTab as TaskTab);
     const fromMember = params.get('member');
     if (fromMember) this.memberFilter.set(fromMember);
@@ -172,9 +176,14 @@ export class TasksComponent {
   }
 
   setTab(tab: TaskTab): void {
-    if (this.tab() === tab) return;
+    if (this.tab() === tab && !this.bonusTab()) return;
+    this.bonusTab.set(false);
     this.tab.set(tab);
     this.reload();
+  }
+
+  showBonus(): void {
+    this.bonusTab.set(true);
   }
 
   setCategory(value: string): void {

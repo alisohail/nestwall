@@ -1,7 +1,7 @@
 <section class="new" data-testid="bonus-new-page">
   <header class="page-head">
     <div class="grow">
-      <a class="icon-btn back" routerLink="/bonus" data-testid="bonus-new-back" [attr.aria-label]="'bonus.new.back' | transloco">
+      <a class="icon-btn back" [routerLink]="backLink" [queryParams]="backQuery" data-testid="bonus-new-back" [attr.aria-label]="'bonus.new.back' | transloco">
         <span class="material-icons" aria-hidden="true">arrow_back</span>
       </a>
       <h1>{{ 'bonus.new.title' | transloco }}</h1>
@@ -16,7 +16,7 @@
       >
         {{ (templateSaving() ? 'bonus.new.savingTemplate' : 'bonus.new.saveTemplate') | transloco }}
       </button>
-      <a class="btn ghost" routerLink="/bonus">{{ 'common.cancel' | transloco }}</a>
+      <a class="btn ghost" [routerLink]="backLink" [queryParams]="backQuery">{{ 'common.cancel' | transloco }}</a>
       <button type="submit" form="bonus-new-form" class="btn primary" [disabled]="saving() || !hasUnsavedChanges()" data-testid="bonus-publish">
         {{ (saving() ? 'bonus.new.publishing' : 'bonus.new.publish') | transloco }}
       </button>

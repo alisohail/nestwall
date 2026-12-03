@@ -13,11 +13,11 @@ import { ErrorStateComponent } from '../../../shared/ui/error-state/error-state.
 import { LoadingComponent } from '../../../shared/ui/loading/loading.component';
 import { FamilyService, MemberDetail } from '../../family/family.service';
 import { formatDay, formatTime, taskErrorKey, todayIso } from '../tasks.format';
-import { ChecklistItem, PartOfDay, PenaltyUnit, Priority, Task, TaskCategory, TaskPatchRequest, TaskRequest, TaskTemplate, TaskTemplateRequest } from '../tasks.models';
+import { ChecklistItem, ExpiryMode, PartOfDay, PenaltyUnit, Priority, Task, TaskCategory, TaskPatchRequest, TaskRequest, TaskTemplate, TaskTemplateRequest } from '../tasks.models';
 import { TasksService } from '../tasks.service';
 import { RepeatBuilderComponent } from './repeat-builder/repeat-builder.component';
 import { TimeInputComponent } from '../../../shared/ui/time-input/time-input.component';
-import { RepeatState, buildRule, defaultRepeat, repeatProblem } from './recurrence';
+import { RepeatState, buildRule, defaultRepeat, parseRule, repeatProblem } from './recurrence';
 import { UnsavedChangesAware } from '../../../core/unsaved/unsaved-changes';
 import { REMINDER_OPTIONS } from '../../settings/settings.format';
 
@@ -41,7 +41,7 @@ function expiryParts(minutes: number | null): { value: number | null; unit: Expi
   return { value: minutes / MINUTES_PER_HOUR, unit: 'hours' };
 }
 
-/** Create and edit form for a task. Repeats are only set on create. */
+/** Create and edit form for a task, including its repeat schedule. */
 @Component({
     selector: 'app-task-form',
     imports: [
@@ -135,8 +135,9 @@ export class TaskFormComponent implements UnsavedChangesAware {
     assignees: [[] as string[], Validators.required],
     points: [0 as number | null, [Validators.required, Validators.min(0), Validators.max(1000)]],
     approval_required: [true],
-    expires_value: [null as number | null, Validators.min(1)],
+    expires_value: [1 as number | null, Validators.min(1)],
     expires_unit: ['days' as ExpiryUnit],
+    expiry_mode: ['duration' as ExpiryMode],
     late_points_percent: [null as number | null, [Validators.min(0), Validators.max(100)]],
     penalty_value: [null as number | null, Validators.min(0)],
     penalty_unit: ['percent' as PenaltyUnit],
@@ -150,6 +151,12 @@ export class TaskFormComponent implements UnsavedChangesAware {
   dueDate = toSignal(this.f.due_date.valueChanges, { initialValue: this.today });
 
   repeat = signal<RepeatState>(defaultRepeat(this.today));
+  private savedRepeat = signal<RepeatState | null>(null);
+  repeatEditable = signal(true);
+  scheduleChanged = computed(() => this.editing && this.repeatEditable() && (
+    JSON.stringify(this.repeat()) !== JSON.stringify(this.savedRepeat() ?? defaultRepeat(this.today)) ||
+    (this.task()?.repeats && this.dueDate() !== this.task()?.due_date)
+  ));
   repeatError = computed(() => (this.repeat().freq === 'none' ? null : repeatProblem(this.repeat(), this.dueDate())));
 
   draftItems = signal<string[]>([]);
@@ -170,6 +177,10 @@ export class TaskFormComponent implements UnsavedChangesAware {
   previewSteps = computed(() => (this.editing ? this.editItems().length : this.draftItems().length));
 
   constructor() {
+    this.f.expiry_mode.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((mode) => {
+      if (mode === 'duration') this.f.expires_value.enable({ emitEvent: false });
+      else this.f.expires_value.disable({ emitEvent: false });
+    });
     this.f.category_id.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((id) => {
       if (!this.editing) this.applyCategory(id);
     });
@@ -220,6 +231,7 @@ export class TaskFormComponent implements UnsavedChangesAware {
       ...(template.points !== null ? { points: template.points } : {}),
       ...(template.approval_required !== null ? { approval_required: template.approval_required } : {}),
       ...(expiry ? { expires_value: expiry.value, expires_unit: expiry.unit } : {}),
+      ...(template.expiry_mode ? { expiry_mode: template.expiry_mode } : expiry ? { expiry_mode: 'duration' as ExpiryMode } : {}),
       ...(template.penalty_value !== null ? { penalty_value: template.penalty_value, penalty_unit: template.penalty_unit ?? 'percent' } : {}),
     });
     if (template.repeat_state) {
@@ -329,6 +341,10 @@ export class TaskFormComponent implements UnsavedChangesAware {
       this.saveError.set('tasks.form.error.invalid');
       return Promise.resolve(false);
     }
+    if (this.repeatEditable() && this.repeatError()) {
+      this.saveError.set(`tasks.repeat.problem.${this.repeatError()}`);
+      return Promise.resolve(false);
+    }
     return this.editing ? this.saveEdit() : this.saveCreate();
   }
 
@@ -350,7 +366,8 @@ export class TaskFormComponent implements UnsavedChangesAware {
       default_assignee_ids: v.assignees,
       points: v.points,
       approval_required: v.approval_required,
-      expires_after_minutes: this.expiryMinutes(v.expires_value, v.expires_unit),
+      expiry_mode: v.expiry_mode === 'duration' && v.expires_value === null ? 'family' : v.expiry_mode,
+      expires_after_minutes: v.expiry_mode === 'duration' ? this.expiryMinutes(v.expires_value, v.expires_unit) : null,
       penalty_value: v.penalty_value,
       penalty_unit: v.penalty_value === null ? null : v.penalty_unit,
       repeat_state: this.repeat().freq === 'none' ? null : { ...this.repeat() },
@@ -372,11 +389,6 @@ export class TaskFormComponent implements UnsavedChangesAware {
   }
 
   private saveCreate(): Promise<boolean> {
-    const repeatProblemKey = this.repeatError();
-    if (repeatProblemKey) {
-      this.saveError.set(`tasks.repeat.problem.${repeatProblemKey}`);
-      return Promise.resolve(false);
-    }
     const base = this.requestBody();
     if (this.repeat().freq !== 'none') {
       const rule = buildRule(this.repeat(), this.f.due_date.value);
@@ -424,7 +436,8 @@ export class TaskFormComponent implements UnsavedChangesAware {
   private async saveEdit(): Promise<boolean> {
     const task = this.task();
     if (!task) return false;
-    const scope = task.repeats ? await this.chooseScope() : null;
+    const scheduleChange = this.scheduleChanged();
+    const scope = task.repeats ? (scheduleChange ? 'future' : await this.chooseScope()) : null;
     if (task.repeats && !scope) return false;
     this.begin();
     return new Promise<boolean>((resolve) => {
@@ -443,18 +456,23 @@ export class TaskFormComponent implements UnsavedChangesAware {
   private applyCategory(id: string): void {
     const category = this.categories().find((c) => c.id === id);
     if (!category) return;
-    const expiry = expiryParts(category.expires_after_minutes);
+    const expiry = expiryParts(category.expires_after_minutes ?? MINUTES_PER_DAY);
     this.form.patchValue({
       points: category.points,
       approval_required: category.approval_required ?? true,
       expires_value: expiry.value,
       expires_unit: expiry.unit,
+      expiry_mode: 'duration',
       penalty_value: category.penalty_value,
       penalty_unit: category.penalty_unit ?? 'percent',
     });
   }
 
   private fillFromTask(task: Task): void {
+    const repeat = task.recurrence_rule ? parseRule(task.recurrence_rule, task.due_date) : defaultRepeat(task.due_date);
+    this.repeatEditable.set(!task.repeats || (!!task.recurrence_rule && repeat !== null));
+    this.repeat.set(repeat ?? defaultRepeat(task.due_date));
+    this.savedRepeat.set(repeat);
     const expiry = expiryParts(task.expires_after_minutes);
     this.form.patchValue({
       title: task.title,
@@ -470,6 +488,7 @@ export class TaskFormComponent implements UnsavedChangesAware {
       approval_required: task.approval_required ?? true,
       expires_value: expiry.value,
       expires_unit: expiry.unit,
+      expiry_mode: task.expiry_mode ?? (task.expires_after_minutes === null ? 'family' : 'duration'),
       late_points_percent: task.late_points_percent,
       penalty_value: task.penalty_value,
       penalty_unit: task.penalty_unit ?? 'percent',
@@ -498,7 +517,8 @@ export class TaskFormComponent implements UnsavedChangesAware {
       assignee_ids: v.assignees,
       points: v.points,
       approval_required: v.approval_required,
-      expires_after_minutes: this.expiryMinutes(v.expires_value, v.expires_unit),
+      expiry_mode: v.expiry_mode === 'duration' && v.expires_value === null ? 'family' : v.expiry_mode,
+      expires_after_minutes: v.expiry_mode === 'duration' ? this.expiryMinutes(v.expires_value, v.expires_unit) : null,
       penalty_value: v.penalty_value,
       penalty_unit: v.penalty_value === null ? null : v.penalty_unit,
     };
@@ -519,10 +539,12 @@ export class TaskFormComponent implements UnsavedChangesAware {
       late_points_percent: v.late_points_percent,
       assignee_ids: v.assignees,
       approval_required: v.approval_required,
-      expires_after_minutes: this.expiryMinutes(v.expires_value, v.expires_unit),
+      expiry_mode: v.expiry_mode === 'duration' && v.expires_value === null ? 'family' : v.expiry_mode,
+      expires_after_minutes: v.expiry_mode === 'duration' ? this.expiryMinutes(v.expires_value, v.expires_unit) : null,
       penalty_value: v.penalty_value,
       penalty_unit: v.penalty_value === null ? null : v.penalty_unit,
     };
+    if (this.scheduleChanged()) patch.recurrence_rule = buildRule(this.repeat(), v.due_date);
     if (v.points !== null) patch.points = v.points;
     if (this.checklistChanged()) {
       patch.checklist = this.editItems().map((step) => ({ id: step.id, text: step.text.trim() }));

@@ -3,7 +3,7 @@
     <h1>{{ "tasks.title" | transloco }}</h1>
   </div>
   <div class="actions">
-    @if (auth.can("tasks.manage")) {
+    @if (auth.can("tasks.manage") && !(bonusTab() && auth.can("bonus.manage"))) {
       <a class="btn primary" routerLink="/tasks/new">
         <span class="material-icons">add</span>{{ "tasks.new" | transloco }}
       </a>
@@ -26,8 +26,8 @@
       role="tab"
       class="tab"
       [id]="'tasks-tab-' + t"
-      [attr.aria-selected]="tab() === t"
-      [attr.tabindex]="tab() === t ? 0 : -1"
+      [attr.aria-selected]="!(bonusTab() && auth.can('bonus.manage')) && tab() === t"
+      [attr.tabindex]="!(bonusTab() && auth.can('bonus.manage')) && tab() === t ? 0 : -1"
       [attr.data-testid]="'tasks-tab-' + t"
       (click)="setTab(t)"
     >
@@ -36,8 +36,17 @@
       }
     </button>
   }
+  @if (auth.can('bonus.manage')) {
+    <button type="button" role="tab" class="tab" id="tasks-tab-bonus" data-testid="tasks-tab-bonus"
+      [attr.aria-selected]="bonusTab()" [attr.tabindex]="bonusTab() ? 0 : -1" (click)="showBonus()">
+      {{ 'bonus.title' | transloco }}
+    </button>
+  }
 </div>
 
+@if (bonusTab() && auth.can('bonus.manage')) {
+  <app-bonus [embedded]="true" />
+} @else {
 <div
   class="filters"
   role="group"
@@ -440,6 +449,7 @@
   >
     <span class="material-icons">add</span>
   </a>
+}
 }
 
 @if (viewing(); as v) {

@@ -1,4 +1,4 @@
-import { Component, DestroyRef, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, DestroyRef, computed, inject, input, signal, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -56,6 +56,8 @@ export interface BonusListRow {
   resultParams: Record<string, string | undefined>;
   /** Kids whose claim was approved. Shown as avatars in the result cell. */
   doneMembers: MemberDetail[];
+  /** Claims a child took but never marked done. A parent can still mark them done. */
+  unfinished: { claim: BonusClaim; name: string }[];
 }
 
 /** Parent Bonus tasks page. Today's tasks with the claim state and the approval actions. */
@@ -78,6 +80,7 @@ export interface BonusListRow {
     styleUrl: './bonus.component.scss'
 })
 export class BonusComponent {
+  readonly embedded = input(false);
   private api = inject(BonusService);
   private familyApi = inject(FamilyService);
   private destroyRef = inject(DestroyRef);
@@ -90,6 +93,7 @@ export class BonusComponent {
   readonly pointsMax = POINTS_MAX;
 
   readonly members = signal<MemberDetail[]>([]);
+  readonly membersError = signal(false);
   private memberById = computed(() => new Map(this.members().map((m) => [m.id, m])));
 
   readonly tasks = signal<BonusTask[]>([]);
@@ -127,11 +131,19 @@ export class BonusComponent {
   readonly editError = signal<string | null>(null);
 
   constructor() {
+    this.loadMembers();
+    this.load();
+  }
+
+  loadMembers(): void {
+    this.membersError.set(false);
     this.familyApi
       .listMembers()
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({ next: (res) => this.members.set(res.members), error: () => this.members.set([]) });
-    this.load();
+      .subscribe({
+        next: (res) => this.members.set(res.members),
+        error: () => this.membersError.set(true),
+      });
   }
 
   /** Switches tab and loads its tasks. */
@@ -164,6 +176,56 @@ export class BonusComponent {
         error: () => {
           if (requested !== this.scope()) return;
           this.state.set('error');
+        },
+      });
+  }
+
+  canAssign(task: BonusTask, row: BonusKidRow): boolean {
+    const live = (task.claims ?? []).filter((c) => LIVE_STATUSES.includes(c.status));
+    return task.state === 'open' && row.member?.is_child === true && row.member.status === 'active' &&
+      !live.some((c) => c.family_member_id === row.memberId) &&
+      (task.claim_mode !== 'first_come' || live.length === 0);
+  }
+
+  readonly rowHasLiveClaim = (row: BonusKidRow): boolean =>
+    row.claim !== null && LIVE_STATUSES.includes(row.claim.status);
+
+  assign(task: BonusTask, row: BonusKidRow): void {
+    if (!this.canAssign(task, row) || this.busy() !== null) return;
+    this.clearMessages();
+    this.busy.set(`assign:${task.id}:${row.memberId}`);
+    this.api.assign(task.id, row.memberId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.busy.set(null);
+        this.notice.set({ key: 'bonus.notice.assigned', params: { title: task.title, name: row.name } });
+        this.load();
+      },
+      error: (err) => {
+        this.busy.set(null);
+        this.error.set(this.errorKey(err));
+        if (this.isStale(err)) this.load();
+      },
+    });
+  }
+
+  /** Marks a claimed bonus done for the child. It is approved and the points are added at once. */
+  finish(claim: BonusClaim, name: string, title: string): void {
+    if (claim.status !== 'claimed' || this.busy() !== null) return;
+    this.clearMessages();
+    this.busy.set(`claim:${claim.id}`);
+    this.api
+      .finish(claim.id, claim.version)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.busy.set(null);
+          this.notice.set({ key: 'bonus.notice.finished', params: { title, name } });
+          this.load();
+        },
+        error: (err) => {
+          this.busy.set(null);
+          this.error.set(this.errorKey(err));
+          if (this.isStale(err)) this.load();
         },
       });
   }
@@ -397,6 +459,9 @@ export class BonusComponent {
         .filter((c) => c.status === 'approved')
         .map((c) => this.memberById().get(c.family_member_id))
         .filter((m): m is MemberDetail => m !== undefined),
+      unfinished: task.state === 'cancelled' ? [] : (task.claims ?? [])
+        .filter((c) => c.status === 'claimed')
+        .map((claim) => ({ claim, name: this.memberById().get(claim.family_member_id)?.display_name ?? '' })),
     };
   }
 
@@ -415,12 +480,14 @@ export class BonusComponent {
     return { key: 'bonus.result.notDone', params: {} };
   }
 
-  /** Builds the rows of one card. first_come shows the live claim holder. everyone_once shows each eligible kid. */
+  /** Show eligible kids until a first-come task has a holder. */
   private toCard(task: BonusTask): BonusCardView {
     const claims = task.claims ?? [];
     if (task.claim_mode === 'first_come') {
       const holder = this.latest(claims.filter((c) => LIVE_STATUSES.includes(c.status)));
-      return { task, rows: holder ? [this.toRow(holder.family_member_id, holder)] : [] };
+      return { task, rows: holder ? [this.toRow(holder.family_member_id, holder)] :
+        task.eligible_member_ids.map((memberId) =>
+          this.toRow(memberId, this.latest(claims.filter((c) => c.family_member_id === memberId)))) };
     }
     const rows = task.eligible_member_ids.map((memberId) =>
       this.toRow(memberId, this.latest(claims.filter((c) => c.family_member_id === memberId))),

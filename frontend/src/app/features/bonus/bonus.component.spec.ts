@@ -93,7 +93,9 @@ describe("BonusComponent", () => {
             reject: vi.fn().mockName("BonusService.reject"),
             edit: vi.fn().mockName("BonusService.edit"),
             cancel: vi.fn().mockName("BonusService.cancel"),
-            unassign: vi.fn().mockName("BonusService.unassign")
+            unassign: vi.fn().mockName("BonusService.unassign"),
+            assign: vi.fn().mockName("BonusService.assign"),
+            finish: vi.fn().mockName("BonusService.finish"),
         });
         api.list.mockReturnValue(of({ tasks: [] }) as unknown as ListReturn);
         api.approve.mockReturnValue(of({}) as unknown as ApproveReturn);
@@ -101,6 +103,8 @@ describe("BonusComponent", () => {
         api.edit.mockReturnValue(of(task()) as unknown as EditReturn);
         api.cancel.mockReturnValue(of(task({ state: "cancelled" })) as unknown as CancelReturn);
         api.unassign.mockReturnValue(of(claim({ status: "released" })) as unknown as UnassignReturn);
+        api.assign.mockReturnValue(of(claim({ status: "claimed" })));
+        api.finish.mockReturnValue(of(claim({ status: "approved" })));
 
         await TestBed.configureTestingModule({
             imports: [BonusComponent, getTranslocoTestingModule()],
@@ -136,6 +140,69 @@ describe("BonusComponent", () => {
                 },
             ],
         }).compileComponents();
+    });
+
+    it("assigns an open first-come task to the chosen eligible child", () => {
+        api.list.mockReturnValue(of({ tasks: [task()] }));
+        build();
+        const row = el('[data-testid="bonus-row-t1-m1"]');
+        expect(row?.querySelector('[data-testid="bonus-assign"]')).toBeTruthy();
+        (row?.querySelector('[data-testid="bonus-assign"]') as HTMLButtonElement).click();
+        expect(api.assign).toHaveBeenCalledWith("t1", "m1");
+    });
+
+    it("does not offer assignment for closed or already claimed tasks", () => {
+        api.list.mockReturnValue(of({ tasks: [
+            task({ id: "closed", state: "scheduled" }),
+            task({ id: "taken", claims: [claim({ status: "claimed" })] }),
+        ] }));
+        build();
+        expect(el('[data-testid="bonus-assign"]')).toBeNull();
+    });
+
+    it("offers everyone-once assignments only to children without live claims", () => {
+        api.list.mockReturnValue(of({ tasks: [
+            task({ claim_mode: "everyone_once", claims: [claim({ status: "claimed" })] }),
+        ] }));
+        build();
+        expect(el('[data-testid="bonus-row-t1-m1"] [data-testid="bonus-assign"]')).toBeNull();
+        expect(el('[data-testid="bonus-row-t1-m2"] [data-testid="bonus-assign"]')).toBeTruthy();
+        click('[data-testid="bonus-row-t1-m2"] [data-testid="bonus-assign"]');
+        expect(api.assign).toHaveBeenCalledWith("t1", "m2");
+    });
+
+    it("lets a parent mark a claimed bonus done for the child", () => {
+        api.list.mockReturnValue(of({ tasks: [task({ claims: [claim({ status: "claimed", version: 4 })] })] }));
+        build();
+        expect(el('[data-testid="bonus-row-t1-m1"] [data-testid="bonus-finish"]')).toBeTruthy();
+        click('[data-testid="bonus-row-t1-m1"] [data-testid="bonus-finish"]');
+        expect(api.finish).toHaveBeenCalledWith("c1", 4);
+        expect(el('[data-testid="bonus-notice"]')).toBeTruthy();
+    });
+
+    it("does not offer mark done for a submitted bonus", () => {
+        api.list.mockReturnValue(of({ tasks: [task({ claims: [claim({ status: "submitted" })] })] }));
+        build();
+        expect(el('[data-testid="bonus-finish"]')).toBeNull();
+    });
+
+    it("offers mark done for unfinished claims on the Past tab", () => {
+        build();
+        api.list.mockReturnValue(of({ tasks: [task({ state: "expired", claims: [claim({ status: "claimed", version: 2 })] })] }));
+        click('[data-testid="bonus-tab-past"]');
+        const button = el('[data-testid="bonus-past-finish"]');
+        expect(button?.textContent).toContain("Noah");
+        click('[data-testid="bonus-past-finish"]');
+        expect(api.finish).toHaveBeenCalledWith("c1", 2);
+    });
+
+    it("refreshes and reports an assignment conflict", () => {
+        api.list.mockReturnValue(of({ tasks: [task()] }));
+        api.assign.mockReturnValue(throwError(() => ({ status: 409, code: "taken" })));
+        build();
+        click('[data-testid="bonus-row-t1-m1"] [data-testid="bonus-assign"]');
+        expect(api.list).toHaveBeenCalledTimes(2);
+        expect(el('[data-testid="bonus-error"]')).toBeTruthy();
     });
 
     it("should show the loading state until the tasks arrive", () => {

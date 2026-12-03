@@ -14,6 +14,25 @@ const (
 	ownerDefinition = "task_definition_id"
 )
 
+func occurrenceChecklistEdits(ctx context.Context, tx *sql.Tx, familyID, occurrenceID string) ([]checklistEditItem, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT item_text FROM task_checklist_items
+		 WHERE family_id = ? AND task_occurrence_id = ? ORDER BY sort_order`, familyID, occurrenceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []checklistEditItem
+	for rows.Next() {
+		var item checklistEditItem
+		if err := rows.Scan(&item.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 // checklistEditItem is one step of a checklist sent with a task edit. ID is set for a step that
 // already exists, so its completions survive a change of text.
 type checklistEditItem struct {

@@ -62,12 +62,12 @@ export class TasksService {
     return this.api.post<RepeatCreated>("/api/v1/task-definitions", body);
   }
 
-  /** version is the task version the edit was based on. A stale version fails with 412. scope is required for a repeating task: "occurrence" changes only this task, "series" changes the whole repeat's content. */
+  /** A stale version fails with 412. Repeat changes use "future"; other edits choose one occurrence or the whole series. */
   update(
     id: string,
     body: TaskPatchRequest,
     version: number,
-    scope?: "occurrence" | "series",
+    scope?: "occurrence" | "series" | "future",
   ): Observable<Task> {
     const query = scope ? `?scope=${scope}` : "";
     return this.api.patch<Task>(`/api/v1/tasks/${id}${query}`, body, version);

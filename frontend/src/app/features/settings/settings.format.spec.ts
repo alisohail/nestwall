@@ -94,6 +94,12 @@ describe('settings format helpers', () => {
             expect(prefillCount(body)).toBe(8);
         });
 
+        it('round-trips an end-of-day template setting', () => {
+            const form = templateToForm({ ...template, expiry_mode: 'end_of_day', expires_after_minutes: null });
+            expect(form.expiry_mode).toBe('end_of_day');
+            expect(templateBody(form)).toEqual(expect.objectContaining({ expiry_mode: 'end_of_day', expires_after_minutes: null }));
+        });
+
         it('clears the penalty unit when the penalty value is empty', () => {
             const body = templateBody({ ...templateToForm(template), penalty_value: null });
             expect(body.penalty_value).toBeNull();

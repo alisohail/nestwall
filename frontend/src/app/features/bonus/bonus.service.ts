@@ -43,6 +43,11 @@ export class BonusService {
     return this.api.post<BonusClaim>(`/api/v1/bonus-claims/${claimId}/approve`, {}, version);
   }
 
+  /** Manager: marks a claimed bonus done for the child and approves it. Works after the task has ended. */
+  finish(claimId: string, version: number): Observable<BonusClaim> {
+    return this.api.post<BonusClaim>(`/api/v1/bonus-claims/${claimId}/finish`, {}, version);
+  }
+
   /** Sends a submitted claim back. The note is optional and up to 200 characters. */
   reject(claimId: string, version: number, note: string): Observable<BonusClaim> {
     return this.api.post<BonusClaim>(`/api/v1/bonus-claims/${claimId}/reject`, { decision_note: note }, version);
@@ -51,6 +56,11 @@ export class BonusService {
   /** Child: takes a bonus task. A repeated request returns the same claim again. */
   claim(taskId: string): Observable<BonusClaim> {
     return this.api.post<BonusClaim>(`/api/v1/bonus-tasks/${taskId}/claim`, {});
+  }
+
+  /** Manager: claims an open bonus task for an eligible child. */
+  assign(taskId: string, memberId: string): Observable<BonusClaim> {
+    return this.api.post<BonusClaim>(`/api/v1/bonus-tasks/${taskId}/assign`, { member_id: memberId });
   }
 
   /** Child: gives the claim back so others can take the task. version is the claim version. */

@@ -177,6 +177,158 @@ func TestFirstComeOnlyOneWins(t *testing.T) {
 	}
 }
 
+func TestManagerAssignsForEligibleChild(t *testing.T) {
+	e := newEnv(t)
+	kid, other, ineligible := e.child(t), e.child(t), e.child(t)
+	task := publish(t, e, basicInput(kid.MemberID, other.MemberID))
+	ctx := context.Background()
+	res, err := Assign(ctx, e.db, fixedClock(base), e.parent, task.ID, kid.MemberID)
+	if err != nil || res.MemberID != kid.MemberID || res.Status != StatusClaimed || res.Replayed {
+		t.Fatalf("assignment = %+v, %v", res, err)
+	}
+	replayed, err := Assign(ctx, e.db, fixedClock(base), e.parent, task.ID, kid.MemberID)
+	if err != nil || !replayed.Replayed || replayed.ID != res.ID {
+		t.Fatalf("replayed assignment = %+v, %v", replayed, err)
+	}
+	_, err = Assign(ctx, e.db, fixedClock(base), e.parent, task.ID, other.MemberID)
+	wantErr(t, err, ErrTaken)
+	_, err = Assign(ctx, e.db, fixedClock(base), e.parent, task.ID, ineligible.MemberID)
+	wantErr(t, err, ErrNotFound)
+	_, err = Assign(ctx, e.db, fixedClock(base), e.parent, task.ID, e.parent.MemberID)
+	wantErr(t, err, ErrChildrenOnly)
+	foreignFamily := testhelper.OneFamily(t, e.db)
+	foreignChild := addChild(t, e.db, foreignFamily.FamilyID)
+	_, err = Assign(ctx, e.db, fixedClock(base), e.parent, task.ID, foreignChild.MemberID)
+	wantErr(t, err, ErrNotFound)
+	_, err = Assign(ctx, e.db, fixedClock(base), e.parent, task.ID, "invalid")
+	wantField(t, err, "member_id", "invalid")
+	var actor string
+	if err := e.db.QueryRow(`SELECT actor_id FROM audit_logs WHERE action = 'bonus_claim.claimed' AND target_id = ?`, res.ID).Scan(&actor); err != nil || actor != e.parent.UserID {
+		t.Fatalf("audit actor = %s, error %v", actor, err)
+	}
+	if balance(t, e, kid.MemberID) != 0 {
+		t.Fatal("assignment awarded points")
+	}
+	complete, err := Complete(ctx, e.db, fixedClock(base), kid, task.ID, res.Version)
+	if err != nil || complete.Status != StatusSubmitted {
+		t.Fatalf("child completion = %+v, %v", complete, err)
+	}
+	approved, err := Approve(ctx, e.db, fixedClock(base), e.parent, complete.ID, complete.Version)
+	if err != nil || approved.Status != StatusApproved || balance(t, e, kid.MemberID) != 10 {
+		t.Fatalf("approval = %+v, %v", approved, err)
+	}
+}
+
+func TestManagerAssignmentRespectsModeAndWindow(t *testing.T) {
+	e := newEnv(t)
+	kid, other := e.child(t), e.child(t)
+	in := basicInput(kid.MemberID, other.MemberID)
+	in.ClaimMode = ptr(ClaimEveryoneOnce)
+	show := base.Add(time.Hour).Format(time.RFC3339)
+	in.ShowFrom = &show
+	task := publish(t, e, in)
+	ctx := context.Background()
+	_, err := Assign(ctx, e.db, fixedClock(base), e.parent, task.ID, kid.MemberID)
+	wantErr(t, err, ErrNotOpen)
+	for _, member := range []string{kid.MemberID, other.MemberID} {
+		if _, err := Assign(ctx, e.db, fixedClock(base.Add(time.Hour)), e.parent, task.ID, member); err != nil {
+			t.Fatalf("assign eligible child: %v", err)
+		}
+	}
+	_, err = Assign(ctx, e.db, fixedClock(task.EndsAt), e.parent, task.ID, kid.MemberID)
+	wantErr(t, err, ErrExpired)
+	inactive := e.child(t)
+	inactiveTask := publish(t, e, basicInput(inactive.MemberID))
+	mustExec(t, e.db, `UPDATE family_members SET status = 'inactive' WHERE id = ?`, inactive.MemberID)
+	_, err = Assign(ctx, e.db, fixedClock(base), e.parent, inactiveTask.ID, inactive.MemberID)
+	wantErr(t, err, ErrNotFound)
+	cancelled := publish(t, e, basicInput(kid.MemberID))
+	if _, err := Cancel(ctx, e.db, fixedClock(base), e.parent, cancelled.ID, cancelled.Version); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	_, err = Assign(ctx, e.db, fixedClock(base), e.parent, cancelled.ID, kid.MemberID)
+	wantErr(t, err, ErrCancelled)
+}
+
+func TestParentFinishesForChildAfterEnd(t *testing.T) {
+	e := newEnv(t)
+	kid := e.child(t)
+	task := publish(t, e, basicInput(kid.MemberID))
+	ctx := context.Background()
+	claim, err := Assign(ctx, e.db, fixedClock(base), e.parent, task.ID, kid.MemberID)
+	if err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	_, err = FinishFor(ctx, e.db, fixedClock(task.EndsAt.Add(time.Hour)), e.parent, claim.ID, claim.Version+5)
+	var stale *StaleError
+	if !errors.As(err, &stale) {
+		t.Fatalf("stale version error = %v", err)
+	}
+	after := fixedClock(task.EndsAt.Add(time.Hour))
+	res, err := FinishFor(ctx, e.db, after, e.parent, claim.ID, claim.Version)
+	if err != nil || res.Status != StatusApproved || res.Replayed || res.CompletedAt == nil ||
+		res.DecidedByMemberID == nil || *res.DecidedByMemberID != e.parent.MemberID {
+		t.Fatalf("finish = %+v, %v", res, err)
+	}
+	if got := balance(t, e, kid.MemberID); got != 10 {
+		t.Fatalf("balance = %d, want 10", got)
+	}
+	again, err := FinishFor(ctx, e.db, after, e.parent, claim.ID, res.Version)
+	if err != nil || !again.Replayed || balance(t, e, kid.MemberID) != 10 {
+		t.Fatalf("replay = %+v, %v, balance %d", again, err, balance(t, e, kid.MemberID))
+	}
+	var actor string
+	if err := e.db.QueryRow(`SELECT actor_id FROM audit_logs WHERE action = 'bonus_claim.finished_by_parent' AND target_id = ?`,
+		claim.ID).Scan(&actor); err != nil || actor != e.parent.UserID {
+		t.Fatalf("audit actor = %s, %v", actor, err)
+	}
+}
+
+func TestParentFinishNeedsClaimedState(t *testing.T) {
+	e := newEnv(t)
+	kid := e.child(t)
+	task := publish(t, e, basicInput(kid.MemberID))
+	ctx := context.Background()
+	claim, err := Grab(ctx, e.db, fixedClock(base), kid, task.ID)
+	if err != nil {
+		t.Fatalf("grab: %v", err)
+	}
+	submitted, err := Complete(ctx, e.db, fixedClock(base), kid, task.ID, claim.Version)
+	if err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	_, err = FinishFor(ctx, e.db, fixedClock(base), e.parent, submitted.ID, submitted.Version)
+	wantErr(t, err, ErrWrongState)
+	_, err = FinishFor(ctx, e.db, fixedClock(base), e.parent, ids.New(), -1)
+	wantErr(t, err, ErrNotFound)
+	other := newEnv(t)
+	_, err = FinishFor(ctx, e.db, fixedClock(base), Actor{FamilyID: other.f.FamilyID, UserID: e.parent.UserID,
+		MemberID: e.parent.MemberID}, submitted.ID, -1)
+	wantErr(t, err, ErrNotFound)
+	if balance(t, e, kid.MemberID) != 0 {
+		t.Fatal("points posted for a submitted claim")
+	}
+}
+
+func TestManagerAssignmentRacesChildClaim(t *testing.T) {
+	e := newEnv(t)
+	a, b := e.child(t), e.child(t)
+	task := publish(t, e, basicInput(a.MemberID, b.MemberID))
+	results := make(chan error, 2)
+	go func() {
+		_, err := Assign(context.Background(), e.db, fixedClock(base), e.parent, task.ID, a.MemberID)
+		results <- err
+	}()
+	go func() {
+		_, err := Grab(context.Background(), e.db, fixedClock(base), b, task.ID)
+		results <- err
+	}()
+	first, second := <-results, <-results
+	if !((first == nil && errors.Is(second, ErrTaken)) || (second == nil && errors.Is(first, ErrTaken))) {
+		t.Fatalf("concurrent assignment and claim: %v, %v", first, second)
+	}
+}
+
 func TestGrabReplayAndOtherChildTaken(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.child(t), e.child(t)
@@ -871,9 +1023,11 @@ func TestHandlers(t *testing.T) {
 	mux.HandleFunc("GET /api/v1/bonus-tasks", h.ListTasks)
 	mux.HandleFunc("POST /api/v1/bonus-tasks", h.CreateTask)
 	mux.HandleFunc("POST /api/v1/bonus-tasks/{id}/claim", h.ClaimTask)
+	mux.HandleFunc("POST /api/v1/bonus-tasks/{id}/assign", h.AssignTask)
 	mux.HandleFunc("POST /api/v1/bonus-tasks/{id}/release", h.ReleaseTask)
 	mux.HandleFunc("POST /api/v1/bonus-tasks/{id}/complete", h.CompleteTask)
 	mux.HandleFunc("POST /api/v1/bonus-claims/{id}/approve", h.ApproveClaim)
+	mux.HandleFunc("POST /api/v1/bonus-claims/{id}/finish", h.FinishClaim)
 	mux.HandleFunc("POST /api/v1/bonus-claims/{id}/reject", h.RejectClaim)
 	mux.HandleFunc("PATCH /api/v1/bonus-tasks/{id}", h.EditTask)
 	mux.HandleFunc("POST /api/v1/bonus-tasks/{id}/cancel", h.CancelTask)
@@ -911,6 +1065,24 @@ func TestHandlers(t *testing.T) {
 		`{"title":"x","points":5,"colour":"red","eligible_member_ids":["`+kid1.MemberID+`"]}`, nil),
 		http.StatusBadRequest)
 
+	assignTask := publish(t, e, basicInput(kid1.MemberID))
+	assignURL := "/api/v1/bonus-tasks/" + assignTask.ID + "/assign"
+	expect(do(e.parent, http.MethodPost, assignURL, `{"member_id":"bad"}`, nil), http.StatusBadRequest)
+	expect(do(e.parent, http.MethodPost, assignURL, `{"member_id":"`+kid1.MemberID+`"}`, nil), http.StatusCreated)
+	expect(do(e.parent, http.MethodPost, assignURL, `{"member_id":"`+kid1.MemberID+`"}`, nil), http.StatusOK)
+	var assigned Claim
+	rec = do(e.parent, http.MethodPost, assignURL, `{"member_id":"`+kid1.MemberID+`"}`, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &assigned); err != nil {
+		t.Fatalf("decode assigned claim: %v", err)
+	}
+	finishURL := "/api/v1/bonus-claims/" + assigned.ID + "/finish"
+	expect(do(e.parent, http.MethodPost, finishURL, "", map[string]string{"If-Match": "9"}), http.StatusPreconditionFailed)
+	expect(do(e.parent, http.MethodPost, finishURL, "", nil), http.StatusOK)
+	expect(do(e.parent, http.MethodPost, finishURL, "", nil), http.StatusOK)
+	if got := balance(t, e, kid1.MemberID); got != 10 {
+		t.Fatalf("balance after parent finish = %d, want 10", got)
+	}
+
 	claimURL := "/api/v1/bonus-tasks/" + task.ID + "/claim"
 	rec = do(kid1, http.MethodPost, claimURL, "", nil)
 	expect(rec, http.StatusCreated)
@@ -937,8 +1109,8 @@ func TestHandlers(t *testing.T) {
 	approveURL := "/api/v1/bonus-claims/" + claim.ID + "/approve"
 	expect(do(e.parent, http.MethodPost, approveURL, "", map[string]string{"If-Match": "9"}), http.StatusPreconditionFailed)
 	expect(do(e.parent, http.MethodPost, approveURL, "", nil), http.StatusOK)
-	if got := balance(t, e, kid1.MemberID); got != 10 {
-		t.Fatalf("balance after approve = %d, want 10", got)
+	if got := balance(t, e, kid1.MemberID); got != 20 {
+		t.Fatalf("balance after approve = %d, want 20 (10 parent finish + 10 approval)", got)
 	}
 
 	expect(do(e.parent, http.MethodGet, "/api/v1/bonus-tasks", "", nil), http.StatusOK)

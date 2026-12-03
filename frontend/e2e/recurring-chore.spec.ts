@@ -3,7 +3,10 @@ import { seedFreshFamily } from './support/seed';
 import { signIn, watchForProblems } from './support/helpers';
 import { CHILD, PARENT, TEMPLATE } from './support/stack';
 
-type TaskCopy = { id: string; title: string; member_id: string; status: string };
+type TaskCopy = {
+  id: string; title: string; member_id: string; status: string;
+  due_date: string; recurrence_rule: string | null;
+};
 
 test.beforeAll(async () => {
   await seedFreshFamily();
@@ -66,6 +69,123 @@ test('parent creates a recurring chore, child completes it, parent approves it',
     await childContext.close();
   }
 });
+
+test('parent edits a repeat from the selected occurrence onward and can stop it', async ({ page }) => {
+  const problems: string[] = [];
+  watchForProblems(page, 'repeat edit', problems);
+  const title = 'E2E editable repeat';
+  await signIn(page, PARENT.userId, PARENT.password);
+  await page.goto('/tasks/new');
+  await expect(page.getByLabel('From date', { exact: true })).toBeVisible();
+  await expect(page.locator('[formcontrolname="expires_value"]')).toHaveValue('1');
+  await expect(page.locator('[formcontrolname="expires_unit"]')).toHaveValue('days');
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByLabel('Add a checklist item', { exact: true }).fill('Keep this step');
+  await page.getByLabel('Add a checklist item', { exact: true }).press('Enter');
+  await page.locator('button.chip', { hasText: CHILD.displayName }).click();
+  await page.getByRole('button', { name: 'Daily', exact: true }).click();
+  await page.getByRole('spinbutton', { name: 'Number of occurrences', exact: true }).fill('5');
+  await page.getByTestId('task-form-submit').click();
+  await expect(page).toHaveURL(/\/tasks$/);
+
+  const originals = (await listTaskCopies(page)).filter((copy) => copy.title === title)
+    .sort((a, b) => a.due_date.localeCompare(b.due_date));
+  expect(originals).toHaveLength(5);
+  const earlier = originals[0];
+  const selected = originals[1];
+  const from = plusDays(selected.due_date, 1);
+  await page.goto(`/tasks/${selected.id}/edit`);
+  await expect(page.getByRole('button', { name: 'Daily', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('spinbutton', { name: 'Number of occurrences', exact: true })).toHaveValue('5');
+  await page.getByLabel('Title', { exact: true }).fill(`${title} changed`);
+  await page.getByLabel('From date', { exact: true }).fill(from);
+  await page.getByRole('spinbutton', { name: 'Interval', exact: true }).fill('2');
+  await page.getByRole('spinbutton', { name: 'Number of occurrences', exact: true }).fill('3');
+  await page.getByTestId('task-form-submit').click();
+  await expect(page).toHaveURL(/\/tasks$/);
+
+  const copies = await listTaskCopies(page);
+  expect(copies.filter((copy) => copy.title === title).map((copy) => copy.id)).toEqual([earlier.id]);
+  const updated = copies.filter((copy) => copy.title === `${title} changed`)
+    .sort((a, b) => a.due_date.localeCompare(b.due_date));
+  expect(updated.map((copy) => copy.due_date)).toEqual([from, plusDays(from, 2), plusDays(from, 4)]);
+  expect(updated[0].id).toBe(selected.id);
+  const futureResponse = await page.request.get(`/api/v1/tasks/${updated[1].id}`);
+  expect(futureResponse.ok()).toBeTruthy();
+  const future = await futureResponse.json() as { checklist: { text: string; done: boolean }[]; expires_after_minutes: number };
+  expect(future.checklist).toEqual([expect.objectContaining({ text: 'Keep this step', done: false })]);
+  expect(future.expires_after_minutes).toBe(1440);
+
+  await page.goto(`/tasks/${selected.id}/edit`);
+  await expect(page.getByRole('spinbutton', { name: 'Interval', exact: true })).toHaveValue('2');
+  await expect(page.getByRole('spinbutton', { name: 'Number of occurrences', exact: true })).toHaveValue('3');
+  await page.getByRole('button', { name: 'Never', exact: true }).click();
+  await page.getByTestId('task-form-submit').click();
+  await expect(page).toHaveURL(/\/tasks$/);
+  const stopped = (await listTaskCopies(page)).filter((copy) => copy.title === `${title} changed`);
+  expect(stopped).toHaveLength(1);
+  expect(stopped[0].id).toBe(selected.id);
+  expect(stopped[0].recurrence_rule).toBeNull();
+  expect(problems).toEqual([]);
+});
+
+test('end-of-day expiry is saved for each repeating occurrence and survives edit', async ({ page }) => {
+  const problems: string[] = [];
+  watchForProblems(page, 'end-of-day expiry', problems);
+  const title = 'E2E midnight expiry';
+  await signIn(page, PARENT.userId, PARENT.password);
+  await page.goto('/tasks/new');
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.locator('button.chip', { hasText: CHILD.displayName }).click();
+  await page.getByLabel('When does it expire?', { exact: true }).selectOption('end_of_day');
+  await expect(page.locator('[formcontrolname="expires_value"]')).toHaveCount(0);
+  await page.getByTestId('task-template-open').click();
+  await page.getByLabel('Template name', { exact: true }).fill('E2E midnight template');
+  await page.getByTestId('task-template-save').click();
+  await expect(page.getByText('Template saved.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Daily', exact: true }).click();
+  await page.getByRole('spinbutton', { name: 'Number of occurrences', exact: true }).fill('3');
+  await page.getByTestId('task-form-submit').click();
+  await expect(page).toHaveURL(/\/tasks$/);
+
+  const copies = (await listTaskCopies(page)).filter((copy) => copy.title === title)
+    .sort((a, b) => a.due_date.localeCompare(b.due_date));
+  expect(copies).toHaveLength(3);
+  for (const copy of copies) {
+    const response = await page.request.get(`/api/v1/tasks/${copy.id}`);
+    expect(response.ok()).toBeTruthy();
+    const task = await response.json() as { expiry_mode: string; expires_at: string; expires_after_minutes: number | null };
+    expect(task.expiry_mode).toBe('end_of_day');
+    expect(task.expires_after_minutes).toBeNull();
+    const localExpiry = new Intl.DateTimeFormat('en-CA', {
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date(task.expires_at));
+    const part = (name: string) => localExpiry.find((p) => p.type === name)?.value;
+    expect(`${part('year')}-${part('month')}-${part('day')}`).toBe(plusDays(copy.due_date, 1));
+    expect(`${part('hour')}:${part('minute')}`).toBe('00:00');
+  }
+  await page.goto(`/tasks/${copies[0].id}/edit`);
+  await expect(page.getByLabel('When does it expire?', { exact: true })).toHaveValue('end_of_day');
+  await page.getByLabel('When does it expire?', { exact: true }).selectOption('family');
+  await page.getByTestId('task-form-submit').click();
+  await page.getByTestId('scope-prompt-occurrence').check();
+  await page.getByTestId('scope-prompt-save').click();
+  await expect(page).toHaveURL(/\/tasks$/);
+  const edited = await page.request.get(`/api/v1/tasks/${copies[0].id}`);
+  expect(edited.ok()).toBeTruthy();
+  expect((await edited.json() as { expiry_mode: string }).expiry_mode).toBe('family');
+  await page.goto('/tasks/new');
+  await page.locator('button.chip', { hasText: 'E2E midnight template' }).click();
+  await expect(page.getByLabel('When does it expire?', { exact: true })).toHaveValue('end_of_day');
+  expect(problems).toEqual([]);
+});
+
+function plusDays(date: string, days: number): string {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
 
 async function listTaskCopies(page: Page): Promise<TaskCopy[]> {
   const res = await page.request.get('/api/v1/tasks', { params: { limit: '200' } });

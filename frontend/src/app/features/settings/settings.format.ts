@@ -1,6 +1,7 @@
 import { ApiError } from '../../core/api/api-client.service';
 import {
   BonusDefaults,
+  ExpiryMode,
   FamilyDefaults,
   MissedAfter,
   MissedAfterUnit,
@@ -101,6 +102,7 @@ export interface TemplateFormValue {
   reminder_minutes_before: number | null;
   expiry_value: number | null;
   expiry_unit: ExpiryUnit;
+  expiry_mode: ExpiryMode | null;
   late_points_percent: number | null;
   default_assignee_ids: string[];
 }
@@ -118,6 +120,7 @@ export function emptyTemplateForm(): TemplateFormValue {
     reminder_minutes_before: null,
     expiry_value: null,
     expiry_unit: 'days',
+    expiry_mode: null,
     late_points_percent: null,
     default_assignee_ids: [],
   };
@@ -137,6 +140,7 @@ export function templateToForm(template: TaskTemplate): TemplateFormValue {
     reminder_minutes_before: template.reminder_minutes_before,
     expiry_value: expiry.value,
     expiry_unit: expiry.unit,
+    expiry_mode: template.expiry_mode ?? (template.expires_after_minutes === null ? null : 'duration'),
     late_points_percent: template.late_points_percent,
     default_assignee_ids: [...template.default_assignee_ids],
   };
@@ -157,7 +161,8 @@ export function templateBody(value: TemplateFormValue): TaskTemplateRequest {
     penalty_value: value.penalty_value,
     penalty_unit: value.penalty_value === null ? null : value.penalty_unit,
     reminder_minutes_before: value.reminder_minutes_before,
-    expires_after_minutes: expiryMinutes(value.expiry_value, value.expiry_unit),
+    expiry_mode: value.expiry_mode === 'duration' && value.expiry_value === null ? null : value.expiry_mode,
+    expires_after_minutes: value.expiry_mode === 'duration' ? expiryMinutes(value.expiry_value, value.expiry_unit) : null,
     late_points_percent: value.late_points_percent,
     default_assignee_ids: [...value.default_assignee_ids],
   };
@@ -173,7 +178,7 @@ export function prefillCount(body: TaskTemplateRequest): number {
   if (body.due_time) count++;
   if (body.penalty_value !== null && body.penalty_value !== undefined) count++;
   if (body.reminder_minutes_before !== null && body.reminder_minutes_before !== undefined) count++;
-  if (body.expires_after_minutes !== null && body.expires_after_minutes !== undefined) count++;
+  if (body.expiry_mode || (body.expires_after_minutes !== null && body.expires_after_minutes !== undefined)) count++;
   if (body.late_points_percent !== null && body.late_points_percent !== undefined) count++;
   if (body.default_assignee_ids && body.default_assignee_ids.length > 0) count++;
   return count;

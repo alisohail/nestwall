@@ -9,6 +9,7 @@ import { FamilyService } from '../../family/family.service';
 import { TasksService } from '../tasks.service';
 import { TaskFormComponent } from './task-form.component';
 import type { Task } from '../tasks.models';
+import { defaultRepeat } from './recurrence';
 
 describe('TaskFormComponent points', () => {
     let fixture: ComponentFixture<TaskFormComponent>;
@@ -50,6 +51,102 @@ describe('TaskFormComponent points', () => {
         expect(component.f.points.value).toBe(0);
         expect(pointsInput().value).toBe('0');
         expect(pointsInput().placeholder).toBe('');
+    });
+
+    it('labels the date and defaults a new task to one day of grace', () => {
+        expect(fixture.nativeElement.querySelector('label[for="task-date"]').textContent).toContain('From date');
+        expect(component.f.expires_value.value).toBe(1);
+        expect(component.f.expires_unit.value).toBe('days');
+        component.f.title.setValue('Make bed');
+        component.f.assignees.setValue(['k1']);
+        component.save();
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ expires_after_minutes: 1440 }));
+    });
+
+    it('sends end of day without a duration and preserves it when editing', async () => {
+        component.f.title.setValue('Make bed');
+        component.f.assignees.setValue(['k1']);
+        component.f.expiry_mode.setValue('end_of_day');
+        component.save();
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ expiry_mode: 'end_of_day', expires_after_minutes: null }));
+        editTask(null);
+        component.f.expiry_mode.setValue('end_of_day');
+        const update = vi.fn().mockReturnValue(of({}));
+        Object.assign(TestBed.inject(TasksService), { update });
+        await expect(component.saveChanges()).resolves.toBe(true);
+        expect(update).toHaveBeenCalledWith('t1', expect.objectContaining({ expiry_mode: 'end_of_day', expires_after_minutes: null }), 3, undefined);
+    });
+
+    function editTask(rule: string | null, expiry: number | null = null): void {
+        Object.defineProperty(component, 'editing', { value: true, configurable: true });
+        const task: Task = {
+            id: 't1', version: 3, title: 'Feed the cat', repeats: rule !== null, recurrence_rule: rule,
+            description: null, category_id: null, template_id: null, part_of_day: 'anytime',
+            priority: 'normal', due_date: '2026-11-02', start_time: null, due_time: null,
+            due_at: '2026-11-02T23:59:59Z', expires_at: null, archived: false,
+            reminder_minutes_before: null, late_points_percent: null, points: 5,
+            approval_required: true, expires_after_minutes: expiry, penalty_unit: null, penalty_value: null,
+            checklist: [], assignees: [{ member_id: 'm1', status: 'to_do' }], assignee_ids: ['m1'],
+        };
+        component.task.set(task);
+        (component as unknown as { fillFromTask: (t: Task) => void }).fillFromTask(task);
+        fixture.detectChanges();
+    }
+
+    it('shows and preloads the repeat builder on edit without imposing the new expiry default', () => {
+        editTask('FREQ=DAILY;INTERVAL=2');
+        expect(fixture.nativeElement.querySelector('app-repeat-builder')).not.toBeNull();
+        expect(component.repeat().freq).toBe('daily');
+        expect(component.repeat().interval).toBe(2);
+        expect(component.f.expires_value.value).toBeNull();
+        expect(component.scheduleChanged()).toBe(false);
+    });
+
+    it('saves repeat changes for this and future copies without offering a misleading scope choice', async () => {
+        editTask('FREQ=DAILY;INTERVAL=2');
+        const update = vi.fn().mockReturnValue(of({}));
+        Object.assign(TestBed.inject(TasksService), { update });
+        component.repeat.update((repeat) => ({ ...repeat, interval: 3 }));
+        await expect(component.saveChanges()).resolves.toBe(true);
+        expect(component.scopePrompt()).toBe(false);
+        expect(update).toHaveBeenCalledWith('t1', expect.objectContaining({
+            recurrence_rule: 'FREQ=DAILY;INTERVAL=3',
+        }), 3, 'future');
+    });
+
+    it('uses the new From date when rescheduling an existing repeat', async () => {
+        editTask('FREQ=DAILY');
+        const update = vi.fn().mockReturnValue(of({}));
+        Object.assign(TestBed.inject(TasksService), { update });
+        component.f.due_date.setValue('2026-11-04');
+        fixture.detectChanges();
+        await expect(component.saveChanges()).resolves.toBe(true);
+        expect(update).toHaveBeenCalledWith('t1', expect.objectContaining({
+            due_date: '2026-11-04', recurrence_rule: 'FREQ=DAILY;INTERVAL=1',
+        }), 3, 'future');
+    });
+
+    it('can stop a repeat or add one to a one-off', async () => {
+        editTask('FREQ=DAILY');
+        const update = vi.fn().mockReturnValue(of({}));
+        Object.assign(TestBed.inject(TasksService), { update });
+        component.repeat.set(defaultRepeat('2026-11-02'));
+        await expect(component.saveChanges()).resolves.toBe(true);
+        expect(update).toHaveBeenLastCalledWith('t1', expect.objectContaining({ recurrence_rule: null }), 3, 'future');
+        editTask(null);
+        component.repeat.update((repeat) => ({ ...repeat, freq: 'daily' }));
+        await expect(component.saveChanges()).resolves.toBe(true);
+        expect(update).toHaveBeenLastCalledWith('t1', expect.objectContaining({ recurrence_rule: 'FREQ=DAILY;INTERVAL=1' }), 3, undefined);
+    });
+
+    it('blocks invalid repeat settings on edit', async () => {
+        editTask('FREQ=DAILY');
+        const update = vi.fn();
+        Object.assign(TestBed.inject(TasksService), { update });
+        component.repeat.update((repeat) => ({ ...repeat, interval: 0 }));
+        await expect(component.saveChanges()).resolves.toBe(false);
+        expect(update).not.toHaveBeenCalled();
+        expect(component.saveError()).toBe('tasks.repeat.problem.interval');
     });
 
     it('asks which copies to change before saving a repeating task', async () => {

@@ -13,6 +13,7 @@
       <a
         class="btn primary new-link"
         routerLink="/bonus/new"
+        [queryParams]="embedded() ? { from: 'tasks' } : null"
         data-testid="bonus-new-link"
         >{{ "bonus.newLink" | transloco }}</a
       >
@@ -28,6 +29,14 @@
     <app-banner tone="error" data-testid="bonus-error">{{
       e | transloco
     }}</app-banner>
+  }
+  @if (membersError()) {
+    <app-error-state
+      data-testid="bonus-members-error"
+      messageKey="bonus.membersError"
+      retryKey="bonus.retry"
+      (retry)="loadMembers()"
+    />
   }
 
   <div
@@ -174,6 +183,19 @@
                     }
                   </span>
                   {{ row.resultKey | transloco: row.resultParams }}
+                  @for (u of row.unfinished; track u.claim.id) {
+                    <div class="row-acts">
+                      <button
+                        type="button"
+                        class="btn ghost sm"
+                        [disabled]="busy() !== null"
+                        (click)="finish(u.claim, u.name, row.task.title)"
+                        data-testid="bonus-past-finish"
+                      >
+                        {{ "bonus.action.finishFor" | transloco: { name: u.name } }}
+                      </button>
+                    </div>
+                  }
                 </td>
                 <td class="num points">
                   {{
@@ -276,7 +298,7 @@
 
           <div class="rows">
             @if (
-              card.task.claim_mode === "first_come" && card.rows.length === 0
+              card.task.claim_mode === "first_come" && !card.rows.some(rowHasLiveClaim)
             ) {
               <p class="muted small" data-testid="bonus-nobody">
                 {{ "bonus.nobodyYet" | transloco }}
@@ -310,6 +332,32 @@
                   [class.err]="row.claim?.status === 'rejected'"
                   >{{ row.statusKey | transloco }}</span
                 >
+                @if (canAssign(card.task, row)) {
+                  <div class="row-acts">
+                    <button
+                      type="button"
+                      class="btn primary sm"
+                      [disabled]="busy() !== null"
+                      [attr.aria-label]="'bonus.action.assignTo' | transloco: { name: row.name }"
+                      (click)="assign(card.task, row)"
+                      data-testid="bonus-assign"
+                    >{{ "bonus.action.assign" | transloco }}</button>
+                  </div>
+                }
+                @if (row.claim?.status === "claimed" && card.task.state !== "cancelled") {
+                  <div class="row-acts">
+                    <button
+                      type="button"
+                      class="btn primary sm"
+                      [disabled]="busy() !== null"
+                      [attr.aria-label]="'bonus.action.finishFor' | transloco: { name: row.name }"
+                      (click)="finish(row.claim!, row.name, card.task.title)"
+                      data-testid="bonus-finish"
+                    >
+                      {{ "bonus.action.finish" | transloco }}
+                    </button>
+                  </div>
+                }
                 @if (
                   row.claim &&
                   (row.claim.status === "claimed" ||
