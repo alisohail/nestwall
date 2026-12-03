@@ -209,7 +209,8 @@ func TestParentDashboardCountsBandsAndActivity(t *testing.T) {
 
 	resp := e.dashboard(parent)
 
-	want := Summary{TodayTotal: 3, TodayDone: 1, Overdue: 1, WaitingApproval: 1, PointsWeek: 5}
+	// Make bed waits for approval and Walk dog is approved: both count as done.
+	want := Summary{TodayTotal: 3, TodayDone: 2, Overdue: 1, WaitingApproval: 1, PointsWeek: 5}
 	if resp.Summary != want {
 		t.Errorf("summary = %+v, want %+v", resp.Summary, want)
 	}
@@ -226,8 +227,8 @@ func TestParentDashboardCountsBandsAndActivity(t *testing.T) {
 	if child == nil {
 		t.Fatalf("people has no child: %+v", resp.People)
 	}
-	if child.Total != 3 || child.Done != 1 || child.MemberName != "Ava" || child.PointsWeek != 5 || child.Overdue != 1 {
-		t.Errorf("child progress = %+v, want total 3, done 1, overdue 1, 5 points this week", child)
+	if child.Total != 3 || child.Done != 2 || child.MemberName != "Ava" || child.PointsWeek != 5 || child.Overdue != 1 {
+		t.Errorf("child progress = %+v, want total 3, done 2, overdue 1, 5 points this week", child)
 	}
 
 	overdueSum := 0
@@ -237,8 +238,8 @@ func TestParentDashboardCountsBandsAndActivity(t *testing.T) {
 	if overdueSum != resp.Summary.Overdue {
 		t.Errorf("per-person overdue sums to %d, summary overdue is %d", overdueSum, resp.Summary.Overdue)
 	}
-	if child.WeekTotal != 4 || child.WeekDone != 1 {
-		t.Errorf("child week progress = %d of %d, want 1 of 4 (skipped copy and next week excluded)", child.WeekDone, child.WeekTotal)
+	if child.WeekTotal != 4 || child.WeekDone != 2 {
+		t.Errorf("child week progress = %d of %d, want 2 of 4 (skipped copy and next week excluded)", child.WeekDone, child.WeekTotal)
 	}
 
 	if len(resp.Approvals) != 1 || resp.Approvals[0].TaskID != makeBed || resp.Approvals[0].MemberID != e.child {

@@ -301,7 +301,7 @@ export class TaskTemplatesSettingsComponent implements UnsavedChangesAware {
     const penaltyMax = value.penalty_unit === 'percent' ? 100 : max;
     if (!isOptionalWhole(value.penalty_value, 0, penaltyMax)) return 'settings.error.number';
     if (!isOptionalWhole(value.late_points_percent, 0, 100)) return 'settings.error.number';
-    if (!isExpiryValid(value.expiry_value, value.expiry_unit)) return 'settings.error.expiry';
+    if (value.expiry_mode === 'duration' && !isExpiryValid(value.expiry_value, value.expiry_unit)) return 'settings.error.expiry';
     return null;
   }
 

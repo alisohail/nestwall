@@ -8,7 +8,7 @@ This guide takes a new host from nothing to a running family planner. It covers 
 - Git, to get the code.
 - About 1 GB of free disk space for the images, plus room for the database and backups.
 - A host that stays on. The family reaches NestWall over the local network.
-- To build or test outside Docker: **Node.js 24** for the frontend (CI and the frontend image use Node 24, and `npm ci` expects it) and **Go 1.27.3** for the backend (the version in `backend/go.mod`). Docker builds need neither.
+- To build or test outside Docker: **Node.js 24** for the frontend (CI and the frontend image use Node 24, and `npm ci` expects it) and **Go 1.27.4** for the backend (the version in `backend/go.mod`). Docker builds need neither.
 
 ## Stack
 

@@ -183,13 +183,14 @@ func GenerateWindow(ctx context.Context, tx *sql.Tx, familyID, definitionID stri
 		zoneName     string
 		dueTime      sql.NullString
 		expiresAfter sql.NullInt64
+		expiryMode   *string
 		status       string
 	)
 	err := tx.QueryRowContext(ctx,
-		`SELECT recurrence_rule, starts_on, time_zone, due_time, expires_after_minutes, status
+		`SELECT recurrence_rule, starts_on, time_zone, due_time, expires_after_minutes, expiry_mode, status
 		 FROM task_definitions WHERE family_id = ? AND id = ?`,
 		familyID, definitionID,
-	).Scan(&rule, &startsOn, &zoneName, &dueTime, &expiresAfter, &status)
+	).Scan(&rule, &startsOn, &zoneName, &dueTime, &expiresAfter, &expiryMode, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -249,7 +250,7 @@ func GenerateWindow(ctx context.Context, tx *sql.Tx, familyID, definitionID stri
 		if err != nil {
 			return created, err
 		}
-		expires := occurrenceExpiry(dueAt, zone, grace, family.MissedAfter)
+		expires := taskExpiry(dueAt, zone, expiryMode, grace, family.MissedAfter)
 		inserted, err := insertGeneratedOccurrence(ctx, tx, familyID, definitionID, date, dueAt, expires, members)
 		if err != nil {
 			return created, err
@@ -335,7 +336,6 @@ func copyDefinitionChecklist(ctx context.Context, tx *sql.Tx, familyID, definiti
 	}
 	return nil
 }
-
 
 // loadSkipDates returns the skip dates of a definition as a set of YYYY-MM-DD strings.
 func loadSkipDates(ctx context.Context, tx *sql.Tx, familyID, definitionID string) (map[string]bool, error) {

@@ -97,6 +97,23 @@ The first screen is the setup screen. Follow it to create the first parent accou
 
 To install NestWall on a phone or tablet, open the address in the browser and choose **Add to Home Screen** (or **Install app**).
 
+## Bonus tasks
+
+Parents can manage bonus tasks from the **Bonus** tab on the Tasks page or from the existing Bonus page. For an open bonus, choose **Assign** beside an eligible child to claim it on their behalf. The child then completes it from My tasks; approval and points follow the task's usual settings. A parent can also choose **Mark done** on a claimed bonus to finish it for the child: it is approved and the points are added immediately, even after the bonus has ended. Unfinished claims from earlier days show a **Mark done for** button on the Past tab. Assignment is available only during the bonus's availability window. First-come bonuses can have only one holder, while everyone-once bonuses can be assigned to each eligible child. Use **Unassign** to release an eligible claim.
+
+## Editing tasks and repeats
+
+New tasks start with **Can still be done for: 1 day** after the due time. You can change or clear that value, and category or template defaults can replace it. Existing tasks keep their saved value when opened for editing.
+
+Under **When does it expire?**, choose a duration, **End of due day**, or **Use family setting**. End of due day means midnight immediately after the due date in the family's time zone; the task is missed at that instant. A task without an end time is due at 11:59:59 PM, so it has almost no late grace period with this option. Repeating tasks use each occurrence's date. Task templates can save the same expiry choice. The family setting is used when selected (or when a duration is cleared); if no family cutoff is configured, the task does not expire.
+
+The task edit form includes **From date** and **Repeat**:
+
+- Changing the repeat or a repeating task's From date applies the saved changes to the selected occurrence and the series after it. Earlier occurrences keep their details. Other submitted, completed or partially checked copies are preserved and are not duplicated by the new schedule.
+- From date is the start boundary for the new rule. The selected task moves to the first matching date that is not already occupied by a preserved copy. **After N occurrences** counts dates from this new boundary.
+- Choose **Never** to keep the selected task as a one-off and remove the remaining untouched repeats. You can also add a repeat to an existing one-off task.
+- When the repeat and From date are unchanged, saving a repeating task still asks whether to change only that task or the whole repeating series. Whole-series detail edits can affect the details shown on past copies.
+
 ## Everyday commands
 
 Run these in the `nestwall` folder.

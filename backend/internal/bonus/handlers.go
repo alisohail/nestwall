@@ -189,6 +189,30 @@ func (h *Handlers) ClaimTask(w http.ResponseWriter, r *http.Request) {
 	web.RespondJSON(w, status, res)
 }
 
+// AssignTask handles POST /api/v1/bonus-tasks/{id}/assign for a manager.
+func (h *Handlers) AssignTask(w http.ResponseWriter, r *http.Request) {
+	a, ok := h.actor(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		MemberID string `json:"member_id"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	res, err := Assign(r.Context(), h.db, h.clock, a, r.PathValue("id"), body.MemberID)
+	if h.failed(w, "assign bonus task", err) {
+		return
+	}
+	setETag(w, res.Version)
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+	}
+	web.RespondJSON(w, status, res)
+}
+
 // ReleaseTask handles POST /api/v1/bonus-tasks/{id}/release. The claim version is sent as If-Match.
 func (h *Handlers) ReleaseTask(w http.ResponseWriter, r *http.Request) {
 	a, ok := h.actor(w, r)
@@ -238,6 +262,25 @@ func (h *Handlers) ApproveClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := Approve(r.Context(), h.db, h.clock, a, r.PathValue("id"), expected)
 	if h.failed(w, "approve bonus claim", err) {
+		return
+	}
+	setETag(w, res.Version)
+	web.RespondJSON(w, http.StatusOK, res)
+}
+
+// FinishClaim handles POST /api/v1/bonus-claims/{id}/finish. A manager marks a claimed bonus done for
+// the child; it is approved and the points are posted. A repeat returns the claim with replayed set.
+func (h *Handlers) FinishClaim(w http.ResponseWriter, r *http.Request) {
+	a, ok := h.actor(w, r)
+	if !ok {
+		return
+	}
+	expected, ok := expectedVersion(w, r)
+	if !ok {
+		return
+	}
+	res, err := FinishFor(r.Context(), h.db, h.clock, a, r.PathValue("id"), expected)
+	if h.failed(w, "finish bonus claim", err) {
 		return
 	}
 	setETag(w, res.Version)

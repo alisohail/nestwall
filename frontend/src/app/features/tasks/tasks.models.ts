@@ -3,6 +3,7 @@ export type TaskStatus =
 export type PartOfDay = "anytime" | "morning" | "after_school" | "evening";
 export type Priority = "low" | "normal" | "high";
 export type PenaltyUnit = "percent" | "points";
+export type ExpiryMode = "duration" | "end_of_day" | "family";
 /** What removing one person's copy touches: that day only, or the person's upcoming copies and place in the series. */
 export type RemoveScope = "occurrence" | "series";
 
@@ -28,6 +29,7 @@ export interface ChecklistItem {
 
 export interface Task extends TaskDefaults {
   id: string;
+  expiry_mode?: ExpiryMode | null;
   template_id: string | null;
   title: string;
   description: string | null;
@@ -46,6 +48,7 @@ export interface Task extends TaskDefaults {
   assignee_ids: string[];
   assignees: TaskAssignee[];
   repeats?: boolean;
+  recurrence_rule?: string | null;
   checklist?: ChecklistItem[];
   version: number;
 }
@@ -101,6 +104,7 @@ export type TemplateKind = "regular" | "bonus";
 
 export interface TaskTemplate extends TaskDefaults {
   id: string;
+  expiry_mode?: ExpiryMode | null;
   kind: TemplateKind;
   name: string;
   category_id: string | null;
@@ -191,6 +195,7 @@ export interface TaskCategoryRequest extends TaskDefaults {
 
 /** Body of POST /api/v1/tasks and the base of the repeat body. Null or absent fields take the family default. */
 export interface TaskRequest extends Partial<TaskDefaults> {
+  expiry_mode?: ExpiryMode | null;
   title?: string | null;
   description?: string | null;
   category_id?: string | null;
@@ -218,6 +223,9 @@ export interface RepeatCreated {
 
 /** PATCH body. Absent fields keep their value; a null field clears it. */
 export interface TaskPatchRequest {
+  expiry_mode?: ExpiryMode | null;
+  /** Omitted keeps the schedule; null stops repeating. Repeating tasks require scope=future. */
+  recurrence_rule?: string | null;
   title?: string;
   description?: string | null;
   category_id?: string | null;
@@ -239,6 +247,7 @@ export interface TaskPatchRequest {
 }
 
 export interface TaskTemplateRequest extends Partial<TaskDefaults> {
+  expiry_mode?: ExpiryMode | null;
   /** Only used on create. Defaults to regular on the server. */
   kind?: TemplateKind;
   name: string;

@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -37,16 +38,17 @@ var taskStatuses = map[string]bool{
 type task struct {
 	ID string `json:"id"`
 	taskFields
-	TemplateID  *string         `json:"template_id"`
-	DueAt       string          `json:"due_at"`
-	ExpiresAt   *string         `json:"expires_at"`
-	Archived    bool            `json:"archived"`
-	ArchivedAt  *string         `json:"archived_at,omitempty"`
-	Repeats     bool            `json:"repeats"`
-	AssigneeIDs []string        `json:"assignee_ids,omitempty"`
-	Assignees   []assignment    `json:"assignees,omitempty"`
-	Checklist   []checklistItem `json:"checklist,omitempty"`
-	Version     int             `json:"version"`
+	TemplateID     *string         `json:"template_id"`
+	DueAt          string          `json:"due_at"`
+	ExpiresAt      *string         `json:"expires_at"`
+	Archived       bool            `json:"archived"`
+	ArchivedAt     *string         `json:"archived_at,omitempty"`
+	Repeats        bool            `json:"repeats"`
+	RecurrenceRule *string         `json:"recurrence_rule"`
+	AssigneeIDs    []string        `json:"assignee_ids,omitempty"`
+	Assignees      []assignment    `json:"assignees,omitempty"`
+	Checklist      []checklistItem `json:"checklist,omitempty"`
+	Version        int             `json:"version"`
 
 	definitionID string
 }
@@ -86,6 +88,7 @@ type taskFields struct {
 	ReminderMinutesBefore *int     `json:"reminder_minutes_before"`
 	LatePointsPercent     *int     `json:"late_points_percent"`
 	AssigneeIDs           []string `json:"assignee_ids"`
+	ExpiryMode            *string  `json:"expiry_mode"`
 	Defaults
 }
 
@@ -98,6 +101,9 @@ type createTaskRequest struct {
 // normalise trims the text, checks each field that is present, and drops duplicate assignees.
 // It does not check required fields, because a template or default may still supply them.
 func (f *taskFields) normalise() error {
+	if err := validateExpiryMode(f.ExpiryMode, f.ExpiresAfterMinutes); err != nil {
+		return err
+	}
 	if err := trimText(&f.Title, "title", maxTaskTitle); err != nil {
 		return err
 	}
@@ -196,7 +202,10 @@ func (f *taskFields) require() error {
 		required := true
 		f.ApprovalRequired = &required
 	}
-	return f.Defaults.Validate()
+	if err := f.Defaults.Validate(); err != nil {
+		return err
+	}
+	return validateExpiryMode(f.ExpiryMode, f.ExpiresAfterMinutes)
 }
 
 // applyPrefill fills the fields the request left out. The order is template, then category,
@@ -226,6 +235,9 @@ func applyPrefill(ctx context.Context, q querier, familyID string, req *createTa
 		f.StartTime = first(f.StartTime, tpl.StartTime)
 		f.ReminderMinutesBefore = first(f.ReminderMinutesBefore, tpl.ReminderMinutesBefore)
 		f.LatePointsPercent = first(f.LatePointsPercent, tpl.LatePointsPercent)
+		if f.ExpiryMode == nil && f.ExpiresAfterMinutes == nil {
+			f.ExpiryMode = tpl.ExpiryMode
+		}
 		if len(f.AssigneeIDs) == 0 {
 			f.AssigneeIDs = tpl.DefaultAssigneeIDs
 		}
@@ -248,7 +260,11 @@ func applyPrefill(ctx context.Context, q querier, familyID string, req *createTa
 	if err != nil {
 		return err
 	}
+	expirySet := f.ExpiryMode != nil
 	fillDefaults(&req.Defaults, ResolvePrefill(fromTemplate, fromCategory, family.defaults()))
+	if expirySet && *f.ExpiryMode != "duration" {
+		f.ExpiresAfterMinutes = nil
+	}
 	return nil
 }
 
@@ -295,7 +311,7 @@ func checkTaskRefs(ctx context.Context, q querier, familyID string, f taskFields
 // family's zone. A task with no due time is due at the end of its day, 23:59:59 local.
 // rescheduleOccurrences applies a time of day and expiry to occurrences that keep their own dates.
 func rescheduleOccurrences(ctx context.Context, tx *sql.Tx, familyID string, ids []string, zone *time.Location,
-	dueTime *string, expiresAfter *int, missedAfter *MissedAfter) error {
+	dueTime *string, expiryMode *string, expiresAfter *int, missedAfter *MissedAfter) error {
 	for _, id := range ids {
 		var date string
 		if err := tx.QueryRowContext(ctx,
@@ -307,7 +323,7 @@ func rescheduleOccurrences(ctx context.Context, tx *sql.Tx, familyID string, ids
 		if err != nil {
 			return err
 		}
-		expires := occurrenceExpiry(due, zone, expiresAfter, missedAfter)
+		expires := taskExpiry(due, zone, expiryMode, expiresAfter, missedAfter)
 		dueText, expiresText := occurrenceTimes(due, expires)
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE task_occurrences SET due_at = ?, expires_at = ?, version = version + 1,
@@ -373,6 +389,7 @@ func fieldsOf(t task) taskFields {
 		ReminderMinutesBefore: t.ReminderMinutesBefore,
 		LatePointsPercent:     t.LatePointsPercent,
 		AssigneeIDs:           members,
+		ExpiryMode:            t.ExpiryMode,
 		Defaults: Defaults{
 			Points:              t.Points,
 			ApprovalRequired:    t.ApprovalRequired,
@@ -394,12 +411,12 @@ func insertDefinition(ctx context.Context, tx *sql.Tx, familyID, userID, zoneNam
 		`INSERT INTO task_definitions (id, family_id, title, description, category_id, part_of_day, priority,
 			time_zone, starts_on, start_time, due_time, points, approval_required, expires_after_minutes,
 			penalty_value, penalty_unit, late_points_percent, reminder_minutes_before, template_id, created_by,
-			recurrence_rule)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			recurrence_rule, expiry_mode)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		definitionID, familyID, *f.Title, f.Description, f.CategoryID, f.PartOfDay, *f.Priority,
 		zoneName, *f.DueDate, f.StartTime, f.DueTime, *f.Points, *f.ApprovalRequired, f.ExpiresAfterMinutes,
 		f.PenaltyValue, f.PenaltyUnit, f.LatePointsPercent, f.ReminderMinutesBefore, templateID, userID,
-		ruleArg,
+		ruleArg, f.ExpiryMode,
 	)
 	return err
 }
@@ -605,7 +622,7 @@ func (h *Handlers) CreateTask(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "load family settings", err)
 		return
 	}
-	expires := occurrenceExpiry(due, zone, req.ExpiresAfterMinutes, family.MissedAfter)
+	expires := taskExpiry(due, zone, req.ExpiryMode, req.ExpiresAfterMinutes, family.MissedAfter)
 
 	taskID := ids.New()
 	occurrenceID := ids.New()
@@ -636,12 +653,12 @@ func (h *Handlers) CreateTask(w http.ResponseWriter, r *http.Request) {
 // sent, and it replaces the list. Each step keeps its id when it was already there.
 type updateTaskRequest struct {
 	taskFields
-	Checklist *[]checklistEditItem `json:"checklist"`
+	Checklist      *[]checklistEditItem `json:"checklist"`
+	RecurrenceRule json.RawMessage      `json:"recurrence_rule"`
 }
 
-// UpdateTask changes some fields of a one-off task (PATCH). If-Match must match the current
-// version when it is sent. Absent fields keep their value. When assignee_ids is sent the list is
-// replaced, and a removed person's copy is deleted even if they already acted on it.
+// UpdateTask patches a task. A repeat change splits the series at the selected occurrence;
+// ordinary edits apply to that occurrence or to the shared series. If-Match guards the version.
 func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	familyID, userID, ok := h.memberFamily(w, r)
@@ -679,6 +696,7 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	editScope := r.URL.Query().Get("scope")
+	wasRepeating := current.Repeats
 	series := current.Repeats && editScope == "series"
 	seriesStartsOn := ""
 	if current.Repeats {
@@ -700,6 +718,8 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			seriesStartsOn = seriesRow.startsOn
+		case "future":
+			// A repeat change is decoded and split atomically below.
 		default:
 			web.RespondError(w, http.StatusConflict, "repeat_scope_required",
 				"Choose whether to edit only this task or the whole series", nil)
@@ -726,6 +746,30 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req = body.taskFields
+	scheduleChange := len(body.RecurrenceRule) > 0
+	var rule *string
+	if scheduleChange {
+		if err := json.Unmarshal(body.RecurrenceRule, &rule); err != nil {
+			respondValidation(w, invalidRule())
+			return
+		}
+		if rule != nil {
+			validated, err := ValidateRule(*rule)
+			if err != nil {
+				respondValidation(w, err)
+				return
+			}
+			rule = &validated
+		}
+		if wasRepeating && editScope != "future" {
+			web.RespondError(w, http.StatusConflict, "repeat_scope_required",
+				"Repeat changes must apply to this task and future occurrences", nil)
+			return
+		}
+	} else if editScope == "future" {
+		respondValidation(w, invalidRule())
+		return
+	}
 	if series {
 		// A series edit keeps each occurrence's own date. Times of day and expiry apply to the series.
 		req.DueDate = cloneString(current.DueDate)
@@ -742,6 +786,7 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		h.respondFailure(w, "check task references", err)
 		return
 	}
+	newStartsOn := *req.DueDate
 
 	var checklist []checklistEditItem
 	if body.Checklist != nil {
@@ -758,6 +803,38 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "load family time zone", err)
 		return
 	}
+	startsOn := *req.DueDate
+	if series {
+		startsOn = seriesStartsOn
+	}
+	if scheduleChange {
+		startsOn = newStartsOn
+		if current.Repeats {
+			_, err := splitEditedSeries(ctx, tx, familyID, userID, id, startsOn, rule, h.clock.Now())
+			if err != nil {
+				h.respondFailure(w, "split edited series", err)
+				return
+			}
+			current, err = loadTask(ctx, tx, familyID, id, "")
+			if err != nil {
+				h.internalError(w, "reload split occurrence", err)
+				return
+			}
+		}
+		if rule != nil {
+			skips, err := loadSkipDates(ctx, tx, familyID, current.definitionID)
+			if err != nil {
+				h.internalError(w, "load edited repeat skip dates", err)
+				return
+			}
+			first, err := firstRuleDate(*rule, startsOn, skips)
+			if err != nil {
+				respondValidation(w, err)
+				return
+			}
+			req.DueDate = &first
+		}
+	}
 	due, err := dueInstant(*req.DueDate, req.DueTime, zone)
 	if err != nil {
 		h.internalError(w, "compute due time", err)
@@ -768,23 +845,19 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "load family settings", err)
 		return
 	}
-	expires := occurrenceExpiry(due, zone, req.ExpiresAfterMinutes, family.MissedAfter)
+	expires := taskExpiry(due, zone, req.ExpiryMode, req.ExpiresAfterMinutes, family.MissedAfter)
 	dueText, expiresText := occurrenceTimes(due, expires)
 
-	startsOn := *req.DueDate
-	if series {
-		startsOn = seriesStartsOn
-	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE task_definitions SET title = ?, description = ?, category_id = ?, part_of_day = ?,
 			priority = ?, time_zone = ?, starts_on = ?, start_time = ?, due_time = ?, points = ?, approval_required = ?,
-			expires_after_minutes = ?, penalty_value = ?, penalty_unit = ?, late_points_percent = ?,
+			expires_after_minutes = ?, expiry_mode = ?, penalty_value = ?, penalty_unit = ?, late_points_percent = ?,
 			reminder_minutes_before = ?, version = version + 1,
 			updated_at = strftime('%Y-%m-%d %H:%M:%f+00:00', 'now')
 		 WHERE id = ? AND family_id = ? AND version = ?`,
 		*req.Title, req.Description, req.CategoryID, req.PartOfDay,
 		*req.Priority, zoneName, startsOn, req.StartTime, req.DueTime, *req.Points, *req.ApprovalRequired,
-		req.ExpiresAfterMinutes, req.PenaltyValue, req.PenaltyUnit, req.LatePointsPercent,
+		req.ExpiresAfterMinutes, req.ExpiryMode, req.PenaltyValue, req.PenaltyUnit, req.LatePointsPercent,
 		req.ReminderMinutesBefore,
 		current.definitionID, familyID, current.Version,
 	)
@@ -801,6 +874,24 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "update task assignees", err)
 		return
 	}
+	if scheduleChange {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE task_definitions SET recurrence_rule = ? WHERE family_id = ? AND id = ?`,
+			rule, familyID, current.definitionID); err != nil {
+			h.internalError(w, "update repeat rule", err)
+			return
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM task_definition_assignees WHERE family_id = ? AND task_definition_id = ?`,
+			familyID, current.definitionID); err != nil {
+			h.internalError(w, "replace repeat assignees", err)
+			return
+		}
+		if err := insertDefinitionAssignees(ctx, tx, familyID, current.definitionID, req.AssigneeIDs); err != nil {
+			h.internalError(w, "insert repeat assignees", err)
+			return
+		}
+	}
 
 	if body.Checklist != nil {
 		// A series edit also changes the definition and the open future occurrences, matched by
@@ -809,7 +900,7 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 			h.internalError(w, "update task checklist", err)
 			return
 		}
-		if series {
+		if series || scheduleChange {
 			if err := replaceChecklistByPosition(ctx, tx, familyID, ownerDefinition, current.definitionID, checklist); err != nil {
 				h.internalError(w, "update series checklist", err)
 				return
@@ -827,6 +918,17 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if scheduleChange && body.Checklist == nil {
+		items, err := occurrenceChecklistEdits(ctx, tx, familyID, id)
+		if err != nil {
+			h.internalError(w, "load repeat checklist", err)
+			return
+		}
+		if err := replaceChecklistByPosition(ctx, tx, familyID, ownerDefinition, current.definitionID, items); err != nil {
+			h.internalError(w, "copy repeat checklist", err)
+			return
+		}
+	}
 
 	if series {
 		future, err := openFutureOccurrences(ctx, tx, familyID, current.definitionID, id, dbTime(h.clock.Now()))
@@ -834,7 +936,7 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 			h.internalError(w, "load future occurrences for schedule", err)
 			return
 		}
-		if err := rescheduleOccurrences(ctx, tx, familyID, future, zone, req.DueTime, req.ExpiresAfterMinutes, family.MissedAfter); err != nil {
+		if err := rescheduleOccurrences(ctx, tx, familyID, future, zone, req.DueTime, req.ExpiryMode, req.ExpiresAfterMinutes, family.MissedAfter); err != nil {
 			h.internalError(w, "reschedule future occurrences", err)
 			return
 		}
@@ -853,6 +955,12 @@ func (h *Handlers) UpdateTask(w http.ResponseWriter, r *http.Request) {
 		map[string]any{"assignees": len(req.AssigneeIDs)}); err != nil {
 		h.internalError(w, "audit task updated", err)
 		return
+	}
+	if scheduleChange && rule != nil {
+		if err := generateEditedWindow(ctx, tx, familyID, current.definitionID, startsOn, h.clock.Now()); err != nil {
+			h.respondFailure(w, "generate edited repeat", err)
+			return
+		}
 	}
 
 	updated, err := loadTask(ctx, tx, familyID, id, "")

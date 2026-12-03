@@ -39,6 +39,62 @@ export function defaultRepeat(startDate: string): RepeatState {
   };
 }
 
+/** Returns null for advanced API rules that the builder cannot represent without changing them. */
+export function parseRule(rule: string, startDate: string): RepeatState | null {
+  const parts = new Map(rule.replace(/^RRULE:/i, '').toUpperCase().split(';').map((part) => {
+    const [key, value] = part.split('=');
+    return [key, value];
+  }));
+  const freq = parts.get('FREQ')?.toLowerCase();
+  if (freq !== 'daily' && freq !== 'weekly' && freq !== 'monthly' && freq !== 'yearly') return null;
+  const state: RepeatState = { ...defaultRepeat(startDate), freq };
+  const allowed = new Set(['FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'WKST']);
+  if (parts.has('WKST') && parts.get('WKST') !== 'MO') return null;
+  state.interval = Number(parts.get('INTERVAL') ?? 1);
+  if (freq === 'weekly') {
+    allowed.add('BYDAY');
+    state.weekdays = (parts.get('BYDAY') ?? RRULE_DAYS[parseDate(startDate).getUTCDay()])
+      .split(',').map((day) => RRULE_DAYS.indexOf(day));
+    if (state.weekdays.includes(-1)) return null;
+  }
+  if (freq === 'monthly') {
+    if (parts.has('BYDAY')) {
+      allowed.add('BYDAY');
+      allowed.add('BYSETPOS');
+      state.monthlyMode = 'nth';
+      state.nthWeekday = RRULE_DAYS.indexOf(parts.get('BYDAY') ?? '');
+      const position = Number(parts.get('BYSETPOS'));
+      if (state.nthWeekday < 0 || ![-1, 1, 2, 3, 4].includes(position)) return null;
+      state.nth = position === -1 ? 5 : position;
+    } else {
+      allowed.add('BYMONTHDAY');
+      const day = Number(parts.get('BYMONTHDAY') ?? state.monthDay);
+      state.monthlyMode = day === -1 ? 'last' : 'day';
+      state.monthDay = day === -1 ? state.monthDay : day;
+    }
+  }
+  if (freq === 'yearly') {
+    allowed.add('BYMONTH');
+    allowed.add('BYMONTHDAY');
+    const start = parseDate(startDate);
+    if (Number(parts.get('BYMONTH') ?? start.getUTCMonth() + 1) !== start.getUTCMonth() + 1 ||
+        Number(parts.get('BYMONTHDAY') ?? start.getUTCDate()) !== start.getUTCDate()) return null;
+  }
+  if (parts.has('COUNT') && parts.has('UNTIL')) return null;
+  if (parts.has('COUNT')) {
+    state.ends = 'count';
+    state.endCount = Number(parts.get('COUNT'));
+  }
+  if (parts.has('UNTIL')) {
+    const until = /^(\d{4})(\d{2})(\d{2})T000000Z$/.exec(parts.get('UNTIL') ?? '');
+    if (!until) return null;
+    state.ends = 'date';
+    state.endDate = `${until[1]}-${until[2]}-${until[3]}`;
+  }
+  if ([...parts.keys()].some((key) => !allowed.has(key)) || repeatProblem(state, startDate)) return null;
+  return state;
+}
+
 /** The first problem with the repeat settings, or null when they can be saved. */
 export function repeatProblem(state: RepeatState, startDate: string): RepeatProblem | null {
   if (state.freq === 'none') return null;

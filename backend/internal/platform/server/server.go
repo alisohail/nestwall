@@ -32,9 +32,9 @@ import (
 	"nestwall/backend/internal/notifications"
 	"nestwall/backend/internal/permissions"
 	"nestwall/backend/internal/platform/clock"
-	"nestwall/backend/internal/push"
 	"nestwall/backend/internal/platform/config"
 	"nestwall/backend/internal/platform/logger"
+	"nestwall/backend/internal/push"
 	"nestwall/backend/internal/rewards"
 	"nestwall/backend/internal/sessions"
 	"nestwall/backend/internal/tasks"
@@ -337,11 +337,13 @@ func New(cfg *config.Config, log *slog.Logger, clk clock.Clock, pool *sql.DB, ou
 	mux.Handle("GET /api/v1/bonus-tasks", permissions.Authenticated(pool, clk)(bonusHandlers.ListTasks))
 	mux.Handle("POST /api/v1/bonus-tasks", permMiddleware(permissions.PermBonusManage, bonusHandlers.CreateTask))
 	mux.Handle("POST /api/v1/bonus-tasks/{id}/claim", permMiddleware(permissions.PermBonusGrab, bonusHandlers.ClaimTask))
+	mux.Handle("POST /api/v1/bonus-tasks/{id}/assign", permMiddleware(permissions.PermBonusManage, bonusHandlers.AssignTask))
 	mux.Handle("POST /api/v1/bonus-tasks/{id}/release", permMiddleware(permissions.PermBonusGrab, bonusHandlers.ReleaseTask))
 	mux.Handle("POST /api/v1/bonus-tasks/{id}/complete", permMiddleware(permissions.PermBonusGrab, bonusHandlers.CompleteTask))
 	mux.Handle("PATCH /api/v1/bonus-tasks/{id}", permMiddleware(permissions.PermBonusManage, bonusHandlers.EditTask))
 	mux.Handle("POST /api/v1/bonus-tasks/{id}/cancel", permMiddleware(permissions.PermBonusManage, bonusHandlers.CancelTask))
 	mux.Handle("POST /api/v1/bonus-claims/{id}/approve", permMiddleware(permissions.PermBonusManage, bonusHandlers.ApproveClaim))
+	mux.Handle("POST /api/v1/bonus-claims/{id}/finish", permMiddleware(permissions.PermBonusManage, bonusHandlers.FinishClaim))
 	mux.Handle("POST /api/v1/bonus-claims/{id}/reject", permMiddleware(permissions.PermBonusManage, bonusHandlers.RejectClaim))
 	mux.Handle("POST /api/v1/bonus-claims/{id}/unassign", permMiddleware(permissions.PermBonusManage, bonusHandlers.UnassignClaim))
 

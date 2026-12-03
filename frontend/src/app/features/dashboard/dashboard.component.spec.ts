@@ -631,6 +631,26 @@ describe('DashboardComponent', () => {
         expect(chip?.classList).toContain('ok');
     });
 
+    it('marks a waiting copy with an hourglass and an approved one with a tick', () => {
+        dashboards.parent.mockReturnValue(of({
+            ...dashboard,
+            today: [
+                { ...member, task_id: 't1', title: 'Waiting', due_at: '2026-10-09T08:00:00Z', priority: 'normal', status: 'submitted' },
+                { ...member, task_id: 't2', title: 'Approved', due_at: '2026-10-09T09:00:00Z', priority: 'normal', status: 'approved' },
+            ],
+            people: [{ ...member, total: 2, done: 2, week_total: 2, week_done: 2, points_week: 0, overdue: 0 }],
+        }));
+        const fixture = create();
+
+        const chips = fixture.nativeElement.querySelectorAll('[data-testid="person-task-chip"]') as NodeListOf<HTMLElement>;
+        expect(chips.length).toBe(2);
+        expect(chips[0].classList).toContain('amber');
+        expect(chips[0].getAttribute('title')).toBe('Done, waiting for approval');
+        expect(chips[1].classList).toContain('ok');
+        expect(chips[1].getAttribute('title')).toBeNull();
+        expect(el(fixture, 'person-count')?.textContent).toContain('2 of 2 done');
+    });
+
     it('makes each task chip a link to that task on the Tasks page', () => {
         dashboards.parent.mockReturnValue(of({
             ...dashboard,

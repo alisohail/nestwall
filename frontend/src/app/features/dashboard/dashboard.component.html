@@ -177,7 +177,9 @@
                             @if (personScope() === 'today' && itemsFor(p.member_id).length > 0) {
                               <div class="chips" data-testid="person-chips">
                                 @for (item of itemsFor(p.member_id); track item.task_id) {
-                                  @if (isDone(item)) {
+                                  @if (item.status === 'submitted') {
+                                    <a class="badge amber" [routerLink]="['/tasks']" [queryParams]="taskLink(item)" [attr.title]="'dashboard.people.waiting' | transloco" data-testid="person-task-chip"><app-icon name="hourglass" [size]="12" />{{ item.title }} · {{ clock(item.due_at) }}</a>
+                                  } @else if (isDone(item)) {
                                     <a class="badge ok" [routerLink]="['/tasks']" [queryParams]="taskLink(item)" data-testid="person-task-chip"><app-icon name="check" [size]="12" />{{ item.title }} · {{ clock(item.due_at) }}</a>
                                   } @else if (isOverdue(item)) {
                                     <a class="badge err" [routerLink]="['/tasks']" [queryParams]="taskLink(item)" data-testid="person-task-chip">{{ item.title }} · {{ clock(item.due_at) }}</a>

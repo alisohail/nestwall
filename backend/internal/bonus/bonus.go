@@ -353,6 +353,19 @@ func List(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, parent bool
 // back with Replayed set and nothing is written. For first_come, a task held by another child gives
 // ErrTaken.
 func Grab(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, taskID string) (ClaimResult, error) {
+	return grabFor(ctx, db, clk, a, a.MemberID, taskID)
+}
+
+// Assign claims an open task for an eligible child on behalf of the managing actor.
+// The HTTP route requires bonus.manage; the audit actor remains the manager.
+func Assign(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, taskID, memberID string) (ClaimResult, error) {
+	if !uuidPattern.MatchString(memberID) {
+		return ClaimResult{}, fieldErr("member_id", "invalid")
+	}
+	return grabFor(ctx, db, clk, a, memberID, taskID)
+}
+
+func grabFor(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, memberID, taskID string) (ClaimResult, error) {
 	now := clk.Now().UTC()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -360,7 +373,8 @@ func Grab(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, taskID stri
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	task, err := offeredTask(ctx, tx, a, taskID)
+	subject := Actor{FamilyID: a.FamilyID, MemberID: memberID}
+	task, err := offeredTask(ctx, tx, subject, taskID)
 	if err != nil {
 		return ClaimResult{}, err
 	}
@@ -379,7 +393,7 @@ func Grab(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, taskID stri
 		return ClaimResult{}, ErrNotOpen
 	}
 
-	held, err := liveClaim(ctx, tx, a.FamilyID, taskID, a.MemberID)
+	held, err := liveClaim(ctx, tx, a.FamilyID, taskID, memberID)
 	switch {
 	case err == nil:
 		return ClaimResult{Claim: held, Replayed: true}, nil
@@ -404,7 +418,7 @@ func Grab(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, taskID stri
 	claim := Claim{
 		ID:          ids.New(),
 		BonusTaskID: taskID,
-		MemberID:    a.MemberID,
+		MemberID:    memberID,
 		Status:      StatusClaimed,
 		ClaimedAt:   now,
 		Version:     1,
@@ -413,7 +427,7 @@ func Grab(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, taskID stri
 		`INSERT INTO bonus_claims (id, family_id, bonus_task_id, family_member_id, claim_mode, status,
 			claimed_at, version)
 		 VALUES (?, ?, ?, ?, ?, 'claimed', ?, 1)`,
-		claim.ID, a.FamilyID, taskID, a.MemberID, task.ClaimMode, dbTime(now),
+		claim.ID, a.FamilyID, taskID, memberID, task.ClaimMode, dbTime(now),
 	); err != nil {
 		if isUniqueViolation(err) {
 			return ClaimResult{}, ErrTaken
@@ -421,7 +435,7 @@ func Grab(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, taskID stri
 		return ClaimResult{}, err
 	}
 	if err := audit.Record(ctx, tx, a.FamilyID, a.UserID, "bonus_claim.claimed", "bonus_claim", &claim.ID,
-		map[string]any{"bonus_task_id": taskID}); err != nil {
+		map[string]any{"bonus_task_id": taskID, "member_id": memberID}); err != nil {
 		return ClaimResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -865,6 +879,69 @@ func Cancel(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, taskID st
 		return Task{}, err
 	}
 	return task, nil
+}
+
+// FinishFor marks a child's claimed bonus as done on the child's behalf and approves it at once,
+// posting the points. It is for managers and works after the task has ended, so a parent can record
+// work done on time but not marked. A cancelled task cannot be finished. A claim that is already
+// approved is a replay: nothing is posted again.
+func FinishFor(ctx context.Context, db *sql.DB, clk clock.Clock, a Actor, claimID string, expected int) (ClaimResult, error) {
+	now := clk.Now().UTC()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return ClaimResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	claim, err := loadClaimFor(ctx, tx, a.FamilyID, claimID)
+	if err != nil {
+		return ClaimResult{}, err
+	}
+	if claim.Status == StatusApproved {
+		return ClaimResult{Claim: claim, Replayed: true}, nil
+	}
+	if err := checkVersion(expected, claim.Version); err != nil {
+		return ClaimResult{}, err
+	}
+	if claim.Status != StatusClaimed {
+		return ClaimResult{}, ErrWrongState
+	}
+	task, err := loadTask(ctx, tx, a.FamilyID, claim.BonusTaskID)
+	if err != nil {
+		return ClaimResult{}, err
+	}
+	if task.CancelledAt != nil {
+		return ClaimResult{}, ErrCancelled
+	}
+
+	updated, err := moveClaim(ctx, tx, a.FamilyID, now, claim, StatusClaimed,
+		"status = 'approved', completed_at = ?, decided_at = ?, decided_by_member_id = ?",
+		dbTime(now), dbTime(now), a.MemberID)
+	if err != nil {
+		return ClaimResult{}, err
+	}
+	if _, err := rewards.Post(ctx, tx, now, awardEntry(a.FamilyID, updated, task.Points, a.MemberID)); err != nil {
+		return ClaimResult{}, err
+	}
+	if err := audit.Record(ctx, tx, a.FamilyID, a.UserID, "bonus_claim.finished_by_parent", "bonus_claim", &claim.ID,
+		map[string]any{"bonus_task_id": task.ID, "member_id": claim.MemberID, "points": task.Points}); err != nil {
+		return ClaimResult{}, err
+	}
+	if _, err := notifypolicy.Notify(ctx, tx, notifypolicy.Notice{
+		FamilyID:    a.FamilyID,
+		RecipientID: claim.MemberID,
+		SubjectID:   claim.MemberID,
+		Kind:        "bonus_approved",
+		RefType:     "bonus_task",
+		RefID:       claim.BonusTaskID,
+		Body:        fmt.Sprintf("Your bonus \"%s\" was marked done and approved. You earned %d points.", task.Title, task.Points),
+	}, now); err != nil {
+		return ClaimResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ClaimResult{}, err
+	}
+	return ClaimResult{Claim: updated}, nil
 }
 
 // Unassign frees a child's claim so that the task can be claimed again. The parent takes the claim

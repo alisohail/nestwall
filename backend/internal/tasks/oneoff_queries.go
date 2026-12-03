@@ -23,8 +23,8 @@ const taskRowSelect = `SELECT o.id, d.id, d.title, d.description, d.category_id,
 	o.due_date, d.start_time, d.due_time,
 	strftime('%Y-%m-%dT%H:%M:%SZ', o.due_at), strftime('%Y-%m-%dT%H:%M:%SZ', o.expires_at),
 	d.reminder_minutes_before, d.late_points_percent, d.points, d.approval_required,
-	d.expires_after_minutes, d.penalty_value, d.penalty_unit, d.template_id, d.status, d.version,
-	d.recurrence_rule IS NOT NULL, oa.family_member_id, oa.status, oa.id, CAST(o.due_at AS TEXT),
+	d.expires_after_minutes, d.expiry_mode, d.penalty_value, d.penalty_unit, d.template_id, d.status, d.version,
+	d.recurrence_rule IS NOT NULL, d.recurrence_rule, oa.family_member_id, oa.status, oa.id, CAST(o.due_at AS TEXT),
 	CASE WHEN d.status = 'archived' THEN strftime('%Y-%m-%dT%H:%M:%SZ', d.updated_at) END
 FROM task_occurrence_assignees oa
 JOIN task_occurrences o ON o.family_id = oa.family_id AND o.id = oa.task_occurrence_id
@@ -47,8 +47,8 @@ func scanTaskRow(s rowScanner, r *taskRow) error {
 	if err := s.Scan(&r.ID, &r.definitionID, &r.Title, &r.Description, &r.CategoryID, &r.PartOfDay, &r.Priority,
 		&r.DueDate, &r.StartTime, &r.DueTime, &r.DueAt, &r.ExpiresAt,
 		&r.ReminderMinutesBefore, &r.LatePointsPercent, &r.Points, &r.ApprovalRequired,
-		&r.ExpiresAfterMinutes, &r.PenaltyValue, &r.PenaltyUnit, &r.TemplateID, &r.defStatus, &r.Version,
-		&r.Repeats, &r.memberID, &r.status, &r.assigneeID, &r.dueKey, &r.ArchivedAt); err != nil {
+		&r.ExpiresAfterMinutes, &r.ExpiryMode, &r.PenaltyValue, &r.PenaltyUnit, &r.TemplateID, &r.defStatus, &r.Version,
+		&r.Repeats, &r.RecurrenceRule, &r.memberID, &r.status, &r.assigneeID, &r.dueKey, &r.ArchivedAt); err != nil {
 		return err
 	}
 	r.Archived = r.defStatus == statusArchived

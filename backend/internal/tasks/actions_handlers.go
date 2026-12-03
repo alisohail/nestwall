@@ -177,7 +177,16 @@ func (h *Handlers) perform(w http.ResponseWriter, r *http.Request, act action) {
 		web.RespondError(w, http.StatusConflict, "task_archived", "This task is archived and cannot be changed", nil)
 		return
 	}
-	if !checkIfMatch(w, r, current.Version) {
+	// The task version is shared by every person's copy and every occurrence of a series, so it
+	// moves whenever any copy changes. A decision is guarded by the copy itself instead: setCopy
+	// only writes while the copy is still submitted. Without this, approving several copies of
+	// the same task in a row would fail after the first one.
+	if act == actionApprove || act == actionReject {
+		if _, err := parseIfMatch(r); err != nil {
+			web.RespondError(w, http.StatusBadRequest, "bad_request", "Invalid If-Match header", nil)
+			return
+		}
+	} else if !checkIfMatch(w, r, current.Version) {
 		return
 	}
 	target, found := findAssignment(current, targetID)

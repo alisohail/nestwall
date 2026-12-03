@@ -2,14 +2,74 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"nestwall/backend/database"
 )
+
+func TestExpiryModeUpgradePreservesExistingRows(t *testing.T) {
+	ctx := context.Background()
+	file := filepath.Join(t.TempDir(), "upgrade.db")
+	conn, err := sql.Open(driverName, dsn(file, "upgrade-test-passphrase"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	files, err := fs.Glob(database.Migrations, "migrations/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		version := strings.TrimSuffix(path.Base(file), ".up.sql")
+		if version >= "0016" {
+			break
+		}
+		if err := applyMigration(ctx, conn, file, version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, statement := range []string{
+		`INSERT INTO families (id, name) VALUES ('f', 'Family')`,
+		`INSERT INTO users (id, user_id, password_hash, display_name) VALUES ('u', 'user', 'hash', 'Parent')`,
+		`INSERT INTO task_definitions (id, family_id, title, time_zone, starts_on, points, expires_after_minutes, created_by)
+		 VALUES ('d', 'f', 'Existing', 'UTC', '2026-10-10', 5, 1440, 'u')`,
+		`INSERT INTO task_templates (id, family_id, name, expires_after_minutes, created_by)
+		 VALUES ('t', 'f', 'Existing template', 120, 'u')`,
+	} {
+		if _, err := conn.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrate(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		table, id string
+		minutes   int
+	}{{"task_definitions", "d", 1440}, {"task_templates", "t", 120}} {
+		var mode sql.NullString
+		var minutes int
+		if err := conn.QueryRow(`SELECT expiry_mode, expires_after_minutes FROM `+tc.table+` WHERE id = ?`, tc.id).Scan(&mode, &minutes); err != nil {
+			t.Fatal(err)
+		}
+		if mode.Valid || minutes != tc.minutes {
+			t.Fatalf("%s migration changed existing expiry: mode=%v minutes=%d", tc.table, mode, minutes)
+		}
+	}
+	if err := migrate(ctx, conn); err != nil {
+		t.Fatalf("migration is not repeatable: %v", err)
+	}
+}
 
 // TestFreshSchemaIsForeignKeyClean builds a new database from the embedded feature migrations and
 // checks that the seeded rows reference existing parents.

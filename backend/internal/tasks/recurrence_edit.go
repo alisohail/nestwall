@@ -112,44 +112,8 @@ func SplitSeries(ctx context.Context, tx *sql.Tx, familyID, actorID, occurrenceI
 	if series.status != "active" {
 		return "", ErrSeriesArchived
 	}
-
-	firstDay, err := civilDay(series.startsOn)
-	if err != nil {
+	if err := capSeriesBefore(ctx, tx, familyID, occ.definitionID, series, occ.dueDate, now); err != nil {
 		return "", err
-	}
-	splitDay, err := civilDay(occ.dueDate)
-	if err != nil {
-		return "", err
-	}
-	earlier := 0
-	if splitDay.After(firstDay) {
-		days, err := occurrenceDates(series.rule.String, firstDay, firstDay, splitDay.AddDate(0, 0, -1))
-		if err != nil {
-			return "", err
-		}
-		earlier = len(days)
-	}
-
-	if earlier == 0 {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE task_definitions SET status = 'archived', version = version + 1, updated_at = ?
-			 WHERE family_id = ? AND id = ?`,
-			dbTime(now), familyID, occ.definitionID,
-		); err != nil {
-			return "", err
-		}
-	} else {
-		capped, err := withCount(series.rule.String, earlier)
-		if err != nil {
-			return "", err
-		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE task_definitions SET recurrence_rule = ?, version = version + 1, updated_at = ?
-			 WHERE family_id = ? AND id = ?`,
-			capped, dbTime(now), familyID, occ.definitionID,
-		); err != nil {
-			return "", err
-		}
 	}
 	if err := deleteUntouchedOccurrences(ctx, tx, familyID, occ.definitionID, "o.due_date >= ?", occ.dueDate); err != nil {
 		return "", err
@@ -180,6 +144,165 @@ func SplitSeries(ctx context.Context, tx *sql.Tx, familyID, actorID, occurrenceI
 		return "", err
 	}
 	return newID, nil
+}
+
+func capSeriesBefore(ctx context.Context, tx *sql.Tx, familyID, definitionID string, series seriesRow, splitDate string, now time.Time) error {
+	firstDay, err := civilDay(series.startsOn)
+	if err != nil {
+		return err
+	}
+	splitDay, err := civilDay(splitDate)
+	if err != nil {
+		return err
+	}
+	earlier := 0
+	if splitDay.After(firstDay) {
+		days, err := occurrenceDates(series.rule.String, firstDay, firstDay, splitDay.AddDate(0, 0, -1))
+		if err != nil {
+			return err
+		}
+		earlier = len(days)
+	}
+
+	if earlier == 0 {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE task_definitions SET status = 'archived', version = version + 1, updated_at = ?
+			 WHERE family_id = ? AND id = ?`,
+			dbTime(now), familyID, definitionID,
+		); err != nil {
+			return err
+		}
+	} else {
+		capped, err := withCount(series.rule.String, earlier)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE task_definitions SET recurrence_rule = ?, version = version + 1, updated_at = ?
+			 WHERE family_id = ? AND id = ?`,
+			capped, dbTime(now), familyID, definitionID,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// splitEditedSeries keeps the selected occurrence's ID and progress. Other acted-on copies stay
+// on the old definition and become skip dates, so regeneration cannot duplicate them.
+func splitEditedSeries(ctx context.Context, tx *sql.Tx, familyID, actorID, occurrenceID, startsOn string, rule *string, now time.Time) (string, error) {
+	occ, series, err := loadSeriesOccurrence(ctx, tx, familyID, occurrenceID)
+	if err != nil {
+		return "", err
+	}
+	if err := capSeriesBefore(ctx, tx, familyID, occ.definitionID, series, occ.dueDate, now); err != nil {
+		return "", err
+	}
+	newID := ids.New()
+	if err := copyDefinition(ctx, tx, familyID, occ.definitionID, newID, startsOn, rule, now); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE task_occurrences SET task_definition_id = ? WHERE family_id = ? AND id = ?`,
+		newID, familyID, occurrenceID); err != nil {
+		return "", err
+	}
+	if err := deleteUntouchedOccurrences(ctx, tx, familyID, occ.definitionID, "o.due_date >= ?", occ.dueDate); err != nil {
+		return "", err
+	}
+	// With no earlier dates, stop the old rule without hiding any preserved progress.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE task_definitions SET status = 'active', recurrence_rule = NULL
+		 WHERE family_id = ? AND id = ? AND status = 'archived'
+		   AND EXISTS (SELECT 1 FROM task_occurrences WHERE task_definition_id = ?)`,
+		familyID, occ.definitionID, occ.definitionID); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE task_definition_skip_dates SET task_definition_id = ?
+		 WHERE family_id = ? AND task_definition_id = ? AND skip_date >= ?`,
+		newID, familyID, occ.definitionID, occ.dueDate,
+	); err != nil {
+		return "", err
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT due_date FROM task_occurrences WHERE family_id = ? AND task_definition_id = ? AND due_date >= ?`,
+		familyID, occ.definitionID, occ.dueDate)
+	if err != nil {
+		return "", err
+	}
+	var keptDates []string
+	for rows.Next() {
+		var date string
+		if err := rows.Scan(&date); err != nil {
+			rows.Close()
+			return "", err
+		}
+		keptDates = append(keptDates, date)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return "", err
+	}
+	for _, date := range keptDates {
+		if err := addSkipDate(ctx, tx, familyID, newID, date); err != nil {
+			return "", err
+		}
+	}
+	if err := audit.Record(ctx, tx, familyID, actorID, "task.series_split", "task", &occ.id, map[string]any{
+		"task_definition_id": occ.definitionID,
+		"new_definition_id":  newID,
+		"split_date":         occ.dueDate,
+	}); err != nil {
+		return "", err
+	}
+	return newID, nil
+}
+
+func firstRuleDate(rule, startsOn string, skips map[string]bool) (string, error) {
+	start, err := civilDay(startsOn)
+	if err != nil {
+		return "", err
+	}
+	r, err := libraryRule(rule, start)
+	if err != nil {
+		return "", err
+	}
+	next := r.Iterator()
+	for {
+		first, ok := next()
+		if !ok {
+			return "", invalidRule()
+		}
+		date := first.Format(dateLayout)
+		if !skips[date] {
+			return date, nil
+		}
+	}
+}
+
+func generateEditedWindow(ctx context.Context, tx *sql.Tx, familyID, definitionID, startsOn string, now time.Time) error {
+	zone, _, err := familyZone(ctx, tx, familyID)
+	if err != nil {
+		return err
+	}
+	start, err := civilDay(startsOn)
+	if err != nil {
+		return err
+	}
+	today, err := civilDay(now.In(zone).Format(dateLayout))
+	if err != nil {
+		return err
+	}
+	from := now
+	days := DefaultWindowDays
+	if start.Before(today) {
+		from = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, zone)
+		days += int(today.Sub(start).Hours() / 24)
+	}
+	_, err = GenerateWindow(ctx, tx, familyID, definitionID, from, days)
+	return err
 }
 
 // ReplaceFutureRule changes the rule of the whole series from now onward ("all future").
@@ -287,13 +410,13 @@ func copyDefinition(ctx context.Context, tx *sql.Tx, familyID, fromID, toID, sta
 	stamp := dbTime(now)
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO task_definitions (
-			id, family_id, template_id, title, description, icon, time_zone, starts_on, start_time, due_time,
+			id, family_id, template_id, title, description, category_id, part_of_day, icon, time_zone, starts_on, start_time, due_time,
 			recurrence_rule, points, priority, approval_required, penalty_value, penalty_unit,
-			expires_after_minutes, late_points_percent, reminder_minutes_before,
+			expires_after_minutes, expiry_mode, late_points_percent, reminder_minutes_before,
 			checklist_all_required, status, version, created_by, created_at, updated_at)
-		 SELECT ?, family_id, template_id, title, description, icon, time_zone, ?, start_time, due_time,
+		 SELECT ?, family_id, template_id, title, description, category_id, part_of_day, icon, time_zone, ?, start_time, due_time,
 			?, points, priority, approval_required, penalty_value, penalty_unit,
-			expires_after_minutes, late_points_percent, reminder_minutes_before,
+			expires_after_minutes, expiry_mode, late_points_percent, reminder_minutes_before,
 			checklist_all_required, 'active', 1, created_by, ?, ?
 		 FROM task_definitions WHERE family_id = ? AND id = ?`,
 		toID, startsOn, ruleArg, stamp, stamp, familyID, fromID,

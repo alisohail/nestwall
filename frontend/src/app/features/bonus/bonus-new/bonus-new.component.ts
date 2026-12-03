@@ -1,7 +1,7 @@
 import { Component, DestroyRef, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslocoModule } from '@ngneat/transloco';
 import { catchError, finalize, of } from 'rxjs';
 import { ApiError } from '../../../core/api/api-client.service';
@@ -81,9 +81,13 @@ export class BonusNewComponent implements UnsavedChangesAware {
   private dashboardApi = inject(DashboardService);
   private tasks = inject(TasksService);
   private router = inject(Router);
+  private route = inject(ActivatedRoute);
   private destroyRef = inject(DestroyRef);
   /** The values as last loaded or saved. Anything else counts as unsaved. */
   private baseline = '';
+  readonly fromTasks = this.route.snapshot.queryParamMap.get('from') === 'tasks';
+  readonly backLink = this.fromTasks ? '/tasks' : '/bonus';
+  readonly backQuery = this.fromTasks ? { tab: 'bonus' } : null;
 
   readonly titleMax = TITLE_MAX;
   readonly descriptionMax = DESCRIPTION_MAX;
@@ -300,7 +304,10 @@ export class BonusNewComponent implements UnsavedChangesAware {
 
   submit(): void {
     void this.saveChanges().then((ok) => {
-      if (ok) void this.router.navigateByUrl('/bonus');
+      if (ok) {
+        if (this.fromTasks) void this.router.navigate(['/tasks'], { queryParams: this.backQuery });
+        else void this.router.navigateByUrl('/bonus');
+      }
     });
   }
 

@@ -44,7 +44,7 @@ const (
 // lower-cased name, which the list cursor sorts on.
 const templateColumns = `id, kind, name, title, description, category_id, part_of_day, priority, due_time, start_time,
 	reminder_minutes_before, late_points_percent, default_points, approval_required,
-	expires_after_minutes, penalty_value, penalty_unit, repeat_state, checklist, version, lower(name)`
+	expires_after_minutes, expiry_mode, penalty_value, penalty_unit, repeat_state, checklist, version, lower(name)`
 
 const (
 	maxTemplateChecklistItems = 50
@@ -73,6 +73,7 @@ type templateFields struct {
 	ReminderMinutesBefore *int     `json:"reminder_minutes_before"`
 	LatePointsPercent     *int     `json:"late_points_percent"`
 	DefaultAssigneeIDs    []string `json:"default_assignee_ids"`
+	ExpiryMode            *string  `json:"expiry_mode"`
 	// RepeatState is the repeat builder's settings as the client sent them. The server stores
 	// it as given and does not interpret it.
 	RepeatState json.RawMessage `json:"repeat_state"`
@@ -83,6 +84,9 @@ type templateFields struct {
 // normalise trims the text fields, checks every field and drops duplicate assignees. It runs
 // before any database work. Blank optional text is stored as NULL.
 func (f *templateFields) normalise() error {
+	if err := validateExpiryMode(f.ExpiryMode, f.ExpiresAfterMinutes); err != nil {
+		return err
+	}
 	if err := f.normaliseKind(); err != nil {
 		return err
 	}
@@ -225,7 +229,7 @@ func (f templateFields) columnArgs() []any {
 	}
 	return []any{f.Name, f.Title, f.Description, f.CategoryID, f.PartOfDay, f.Priority, f.DueTime, f.StartTime,
 		f.ReminderMinutesBefore, f.LatePointsPercent, f.Points, f.ApprovalRequired,
-		f.ExpiresAfterMinutes, f.PenaltyValue, f.PenaltyUnit, repeatState, checklist}
+		f.ExpiresAfterMinutes, f.ExpiryMode, f.PenaltyValue, f.PenaltyUnit, repeatState, checklist}
 }
 
 // trimText trims an optional text field in place. Blank text becomes nil.
@@ -277,7 +281,7 @@ func scanTemplate(s rowScanner, t *template, key *string) error {
 	var repeatState, checklist sql.NullString
 	if err := s.Scan(&t.ID, &t.Kind, &t.Name, &t.Title, &t.Description, &t.CategoryID, &t.PartOfDay, &t.Priority, &t.DueTime,
 		&t.StartTime, &t.ReminderMinutesBefore, &t.LatePointsPercent, &t.Points, &t.ApprovalRequired,
-		&t.ExpiresAfterMinutes, &t.PenaltyValue, &t.PenaltyUnit, &repeatState, &checklist, &t.Version, key); err != nil {
+		&t.ExpiresAfterMinutes, &t.ExpiryMode, &t.PenaltyValue, &t.PenaltyUnit, &repeatState, &checklist, &t.Version, key); err != nil {
 		return err
 	}
 	if repeatState.Valid {
@@ -540,8 +544,8 @@ func (h *Handlers) CreateTemplate(w http.ResponseWriter, r *http.Request) {
 		`INSERT INTO task_templates (
 			id, family_id, kind, name, title, description, category_id, part_of_day, priority, due_time, start_time,
 			reminder_minutes_before, late_points_percent, default_points, approval_required,
-			expires_after_minutes, penalty_value, penalty_unit, repeat_state, checklist, created_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			expires_after_minutes, expiry_mode, penalty_value, penalty_unit, repeat_state, checklist, created_by
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		args...,
 	); err != nil {
 		h.internalError(w, "insert template", err)
@@ -631,7 +635,7 @@ func (h *Handlers) UpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		`UPDATE task_templates SET
 			name = ?, title = ?, description = ?, category_id = ?, part_of_day = ?, priority = ?, due_time = ?, start_time = ?,
 			reminder_minutes_before = ?, late_points_percent = ?, default_points = ?, approval_required = ?,
-			expires_after_minutes = ?, penalty_value = ?, penalty_unit = ?, repeat_state = ?, checklist = ?,
+			expires_after_minutes = ?, expiry_mode = ?, penalty_value = ?, penalty_unit = ?, repeat_state = ?, checklist = ?,
 			version = version + 1, updated_at = strftime('%Y-%m-%d %H:%M:%f+00:00', 'now')
 		WHERE id = ? AND family_id = ? AND version = ?`,
 		args...,

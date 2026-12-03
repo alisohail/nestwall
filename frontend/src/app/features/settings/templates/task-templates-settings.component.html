@@ -208,15 +208,23 @@
 
         <div class="grid">
           <div class="field">
-            <label class="field-label" for="tpl-expires">{{ 'settings.templates.expires_after' | transloco }}</label>
-            <div class="row">
-              <input id="tpl-expires" class="input num" type="number" min="0" step="any" [(ngModel)]="form.expiry_value" [placeholder]="'settings.common.no_default' | transloco" />
-              <select class="select unit" [attr.aria-label]="'settings.templates.expires_unit' | transloco" [(ngModel)]="form.expiry_unit">
-                @for (u of expiryUnits; track u) {
-                  <option [ngValue]="u">{{ 'settings.unit.' + u | transloco }}</option>
-                }
-              </select>
-            </div>
+            <label class="field-label" for="tpl-expiry-mode">{{ 'tasks.form.expiry_mode' | transloco }}</label>
+            <select id="tpl-expiry-mode" class="select" [(ngModel)]="form.expiry_mode">
+              <option [ngValue]="null">{{ 'settings.common.no_default' | transloco }}</option>
+              <option value="duration">{{ 'tasks.form.expiry_duration' | transloco }}</option>
+              <option value="end_of_day">{{ 'tasks.form.expiry_end_of_day' | transloco }}</option>
+              <option value="family">{{ 'tasks.form.expiry_family' | transloco }}</option>
+            </select>
+            @if (form.expiry_mode === 'duration') {
+              <div class="row">
+                <input id="tpl-expires" class="input num" type="number" min="0" step="any" [(ngModel)]="form.expiry_value" [attr.aria-label]="'settings.templates.expires_after' | transloco" [placeholder]="'settings.common.no_default' | transloco" />
+                <select class="select unit" [attr.aria-label]="'settings.templates.expires_unit' | transloco" [(ngModel)]="form.expiry_unit">
+                  @for (u of expiryUnits; track u) {
+                    <option [ngValue]="u">{{ 'settings.unit.' + u | transloco }}</option>
+                  }
+                </select>
+              </div>
+            }
           </div>
           <div class="field">
             <label class="field-label" for="tpl-late">{{ 'settings.templates.late_points' | transloco }}</label>
