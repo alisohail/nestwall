@@ -2310,7 +2310,7 @@
         "title": "Home Assistant",
         "badge": "Guide",
         "intro": "Add this to configuration.yaml. Then add a secret named nestwall_bearer to secrets.yaml with the value Bearer followed by your token.",
-        "scopes": "The sensor needs the tasks:read and calendar:read scopes.",
+        "scopes": "The sensor needs tasks:read and calendar:read. Select points:read to include children's point balances.",
         "host_note": "The address below is the one you are using now. Change it if Home Assistant reaches NestWall another way."
       },
       "tokens": {
@@ -2326,9 +2326,9 @@
         "never": "Never",
         "revoke": "Revoke",
         "revoke_yes": "Yes, revoke",
-        "revoke_confirm": "Revoke {name}? Anything using this token will stop working straight away.",
-        "revoked": "Revoked {name}.",
-        "limit": "Each token has only the scopes you choose and expires automatically. Revoking a token cuts off its access at once."
+        "revoke_confirm": "Revoke {{name}}? Anything using this token will stop working straight away.",
+        "revoked": "Revoked {{name}}.",
+        "limit": "Each token has only the scopes you choose. Tokens expire on the date you pick unless you choose Never. Revoking a token cuts off its access at once."
       },
       "modal": {
         "title": "Create API token",
@@ -2346,8 +2346,10 @@
         "done": "Done"
       },
       "expiry": {
-        "days": "{days} days",
-        "year": "1 year"
+        "days": "{{days}} days",
+        "year": "1 year",
+        "never": "Never",
+        "never_hint": "The token works until you revoke it. Revoke it here if the device is lost or replaced."
       }
     },
     "wall": {

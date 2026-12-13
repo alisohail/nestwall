@@ -6,8 +6,8 @@ import { ApiClient } from '../../../core/api/api-client.service';
 export const API_TOKEN_SCOPES = ['tasks:read', 'calendar:read', 'points:read', 'rewards:read'] as const;
 export type ApiTokenScope = (typeof API_TOKEN_SCOPES)[number];
 
-/** Lifetimes the server accepts, in days. */
-export const API_TOKEN_EXPIRY_DAYS = [30, 90, 365] as const;
+/** Lifetimes the server accepts, in days. 0 means the token never expires. */
+export const API_TOKEN_EXPIRY_DAYS = [30, 90, 365, 0] as const;
 
 /** A token as the settings page lists it. The raw value is never returned after creation. */
 export interface ApiTokenView {
@@ -15,7 +15,8 @@ export interface ApiTokenView {
   name: string;
   scopes: string[];
   token_hint: string;
-  expires_at: string;
+  /** Null when the token never expires. */
+  expires_at: string | null;
   last_used_at: string | null;
   created_at: string;
 }

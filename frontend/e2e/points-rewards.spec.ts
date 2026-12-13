@@ -193,6 +193,24 @@ test('parent approves a skipped task from Missed and credits late points once', 
     await page.goto('/tasks?tab=expired');
     const row = page.getByTestId('task-row').filter({ hasText: title });
     await expect(row.getByTestId('task-skipped-tag')).toBeVisible();
+    const filters = page.getByTestId('expired-kind-filter');
+    for (const width of [1440, 375, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const category = await page.locator('.filter-selects select').boundingBox();
+      const status = await filters.boundingBox();
+      expect(status!.y).toBeGreaterThanOrEqual(category!.y + category!.height);
+      const buttons = await filters.getByRole('button').evaluateAll((els) =>
+        els.map((el) => el.getBoundingClientRect().toJSON()),
+      );
+      expect(buttons).toHaveLength(3);
+      for (const button of buttons) {
+        expect(button.top).toBe(buttons[0].top);
+        expect(button.left).toBeGreaterThanOrEqual(0);
+        expect(button.right).toBeLessThanOrEqual(width);
+      }
+    }
+    await page.getByTestId('expired-kind-skipped').click();
+    await expect(page.getByTestId('expired-kind-skipped')).toHaveAttribute('aria-pressed', 'true');
     await row.getByTestId('task-approve-missed').click();
     await expect(page.getByRole('dialog')).toContainText('late-points rate');
     await page.getByTestId('task-confirm-ok').click();

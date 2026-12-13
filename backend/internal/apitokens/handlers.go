@@ -28,8 +28,11 @@ const (
 	maxNameLength = 60
 )
 
-// expiryChoices are the lifetimes the settings screen offers, in days.
-var expiryChoices = []int{30, 90, 365}
+// expiryChoices are the lifetimes the settings screen offers, in days. 0 means the token never expires.
+var expiryChoices = []int{30, 90, 365, 0}
+
+// neverExpires is stored for tokens without an expiry, because expires_at is NOT NULL. The API reports it as null.
+var neverExpires = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 
 // Creation limit per member. Each token is a long-lived credential, so a burst of creates is suspicious.
 const (
@@ -56,9 +59,17 @@ type tokenJSON struct {
 	Name       string     `json:"name"`
 	Scopes     []string   `json:"scopes"`
 	TokenHint  string     `json:"token_hint"`
-	ExpiresAt  time.Time  `json:"expires_at"`
+	ExpiresAt  *time.Time `json:"expires_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
 	CreatedAt  time.Time  `json:"created_at"`
+}
+
+// expiryJSON returns nil for a token that never expires.
+func expiryJSON(at time.Time) *time.Time {
+	if !at.Before(neverExpires) {
+		return nil
+	}
+	return &at
 }
 
 // createRequest is the body of POST /api/v1/settings/api-tokens.
@@ -103,11 +114,13 @@ func (h *Handlers) List(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var t tokenJSON
 		var scopesJSON, prefix, suffix string
+		var expiresAt time.Time
 		var lastUsed sql.NullTime
-		if err := rows.Scan(&t.ID, &t.Name, &scopesJSON, &prefix, &suffix, &t.ExpiresAt, &lastUsed, &t.CreatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &scopesJSON, &prefix, &suffix, &expiresAt, &lastUsed, &t.CreatedAt); err != nil {
 			h.internalError(w, "failed to read api token", err)
 			return
 		}
+		t.ExpiresAt = expiryJSON(expiresAt)
 		if err := json.Unmarshal([]byte(scopesJSON), &t.Scopes); err != nil {
 			h.internalError(w, "failed to decode api token scopes", err)
 			return
@@ -158,7 +171,7 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !slices.Contains(expiryChoices, body.ExpiresInDays) {
-		web.RespondError(w, http.StatusBadRequest, "validation_failed", "Choose an expiry of 30, 90 or 365 days", nil)
+		web.RespondError(w, http.StatusBadRequest, "validation_failed", "Choose an expiry of 30, 90 or 365 days, or 0 for never", nil)
 		return
 	}
 
@@ -190,7 +203,10 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	raw := tokenPrefix + secret
 	now := h.clk.Now().UTC()
-	expiresAt := now.Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
+	expiresAt := neverExpires
+	if body.ExpiresInDays > 0 {
+		expiresAt = now.Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
+	}
 	scopesJSON, err := json.Marshal(scopes)
 	if err != nil {
 		h.internalError(w, "failed to encode api token scopes", err)
@@ -215,7 +231,7 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := audit.Record(ctx, tx, familyID, userID, "api_token.created", "api_token", &tokenID,
-		map[string]any{"name": name, "scopes": scopes}); err != nil {
+		map[string]any{"name": name, "scopes": scopes, "expires_in_days": body.ExpiresInDays}); err != nil {
 		h.internalError(w, "failed to record audit event", err)
 		return
 	}
@@ -230,7 +246,7 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 			Name:      name,
 			Scopes:    scopes,
 			TokenHint: raw[:8] + "…" + raw[len(raw)-2:],
-			ExpiresAt: expiresAt,
+			ExpiresAt: expiryJSON(expiresAt),
 			CreatedAt: now,
 		},
 		Token: raw,

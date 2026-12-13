@@ -74,28 +74,6 @@
     </button>
   }
 
-  @if (tab() === "expired") {
-    <div
-      class="expired-filters"
-      role="group"
-      [attr.aria-label]="'tasks.filter.expired_kind' | transloco"
-      data-testid="expired-kind-filter"
-    >
-      @for (kind of expiredKinds; track kind) {
-        <button
-          type="button"
-          class="chip"
-          [class.on]="expiredKind() === kind"
-          [attr.aria-pressed]="expiredKind() === kind"
-          [attr.data-testid]="'expired-kind-' + kind"
-          (click)="setExpiredKind(kind)"
-        >
-          {{ "tasks.filter.expired_" + kind | transloco }}
-        </button>
-      }
-    </div>
-  }
-
   <div class="filter-selects">
     <select
       class="select"
@@ -113,6 +91,28 @@
     </select>
   </div>
 </div>
+
+@if (tab() === "expired") {
+  <div
+    class="filters expired-filters"
+    role="group"
+    [attr.aria-label]="'tasks.filter.expired_kind' | transloco"
+    data-testid="expired-kind-filter"
+  >
+    @for (kind of expiredKinds; track kind) {
+      <button
+        type="button"
+        class="chip"
+        [class.on]="expiredKind() === kind"
+        [attr.aria-pressed]="expiredKind() === kind"
+        [attr.data-testid]="'expired-kind-' + kind"
+        (click)="setExpiredKind(kind)"
+      >
+        {{ "tasks.filter.expired_" + kind | transloco }}
+      </button>
+    }
+  </div>
+}
 
 <div class="list-col">
   @if (actionError(); as key) {

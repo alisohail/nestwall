@@ -3776,8 +3776,8 @@ paths:
   /api/v1/integrations/summary:
     get:
       tags: [Integrations]
-      summary: Get the integration summary for dashboards and Home Assistant
-      description: Authenticate with an API token that carries both the `tasks:read` and `calendar:read` scopes. Without both scopes the call gets 403. The token owner must still hold the matching permissions (`tasks.view` and `calendar.view`). Data is wrapped in `data`. Task counts come from the parent dashboard. `next_events` lists up to 5 occurrences from today over the next 7 days, soonest first. Dates use the family's time zone.
+      summary: Get family and child task counts, optional child balances and calendar events
+      description: Authenticate with an API token that carries both the `tasks:read` and `calendar:read` scopes. Without both scopes the call gets 403. The token owner must still hold the matching permissions (`tasks.view` and `calendar.view`). Data is wrapped in `data`. Task counts come from the parent dashboard. The child breakdown requires family-wide `tasks.view` and `members.view`; otherwise `children` is empty. `next_events` lists up to 5 occurrences from today over the next 7 days, soonest first. Dates use the family's time zone.
       security:
         - apiToken: []
       responses:
@@ -3805,23 +3805,40 @@ paths:
                         type: integer
                       tasks_waiting_approval:
                         type: integer
+                      children:
+                        type: array
+                        description: Task counts for active children, using the same rules as the family totals. Includes children with zero task copies, ordered by display name and then member ID.
+                        items:
+                          type: object
+                          required: [member_id, member_name, tasks_due_today, tasks_done_today, tasks_overdue, tasks_waiting_approval]
+                          properties:
+                            member_id:
+                              type: string
+                              format: uuid
+                            member_name:
+                              type: string
+                            points_balance:
+                              type: integer
+                              description: Current ledger balance before pending reservations. Only included for adult token owners with family-wide rewards.view and the points:read scope.
+                            tasks_due_today:
+                              type: integer
+                            tasks_done_today:
+                              type: integer
+                            tasks_overdue:
+                              type: integer
+                            tasks_waiting_approval:
+                              type: integer
                       events_today:
                         type: integer
+                      today_events:
+                        type: array
+                        description: All wall-visible occurrences dated today, ordered by start time. The length equals events_today.
+                        items:
+                          $ref: '#/components/schemas/IntegrationEvent'
                       next_events:
                         type: array
                         items:
-                          type: object
-                          properties:
-                            title:
-                              type: string
-                            date:
-                              type: string
-                              format: date
-                            starts_at:
-                              type: string
-                              format: date-time
-                            all_day:
-                              type: boolean
+                          $ref: '#/components/schemas/IntegrationEvent'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5211,6 +5228,20 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    IntegrationEvent:
+      type: object
+      required: [title, date, starts_at, all_day]
+      properties:
+        title:
+          type: string
+        date:
+          type: string
+          format: date
+        starts_at:
+          type: string
+          format: date-time
+        all_day:
+          type: boolean
     BadgeSettings:
       type: object
       description: Family-wide badge switches.

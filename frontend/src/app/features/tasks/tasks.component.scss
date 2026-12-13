@@ -80,12 +80,6 @@ app-error-state {
   margin-bottom: var(--nw-space-4);
 }
 
-.expired-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--nw-space-1);
-}
-
 .select,
 .input {
   min-height: 44px;
@@ -110,6 +104,11 @@ app-error-state {
 }
 
 @media (max-width: 600px) {
+  .expired-filters .chip {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+
   .filter-selects {
     width: 100%;
     margin-left: 0;

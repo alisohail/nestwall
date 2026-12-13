@@ -138,8 +138,13 @@ export class IntegrationsSettingsComponent {
     return token.last_used_at ? relativeTime(token.last_used_at, Date.now()) : null;
   }
 
-  expiresLabel(token: ApiTokenView): string {
-    return relativeTime(token.expires_at, Date.now());
+  expiresLabel(token: ApiTokenView): string | null {
+    return token.expires_at ? relativeTime(token.expires_at, Date.now()) : null;
+  }
+
+  expiryKey(days: number): string {
+    if (days === 0) return 'settings.integrations.expiry.never';
+    return days === 365 ? 'settings.integrations.expiry.year' : 'settings.integrations.expiry.days';
   }
 
   openNew(): void {
