@@ -350,13 +350,27 @@ func listConditions(q url.Values) (string, []any, error) {
 	default:
 		return "", nil, &FieldError{Field: "archived", Reason: "invalid"}
 	}
+	expiredKind := q.Get("expired_kind")
+	if expiredKind != "" && expiredKind != "missed" && expiredKind != "skipped" {
+		return "", nil, &FieldError{Field: "expired_kind", Reason: "invalid"}
+	}
 	switch q.Get("expired") {
 	case "", "false":
+		if expiredKind != "" {
+			return "", nil, &FieldError{Field: "expired_kind", Reason: "invalid"}
+		}
 		// Open copies whose occurrence was missed, and skipped copies, only appear in the expired list.
 		where.WriteString(" AND NOT (o.status = 'missed' AND oa.status IN ('to_do', 'rejected')) AND oa.status <> 'skipped'")
 	case "true":
-		// An expired copy is open and its occurrence was missed, or it was skipped. Other filters still apply.
-		where.WriteString(" AND ((o.status = 'missed' AND oa.status IN ('to_do', 'rejected')) OR oa.status = 'skipped')")
+		switch expiredKind {
+		case "missed":
+			where.WriteString(" AND o.status = 'missed' AND oa.status IN ('to_do', 'rejected')")
+		case "skipped":
+			where.WriteString(" AND oa.status = 'skipped'")
+		default:
+			// The combined list includes missed open copies and skipped copies.
+			where.WriteString(" AND ((o.status = 'missed' AND oa.status IN ('to_do', 'rejected')) OR oa.status = 'skipped')")
+		}
 	default:
 		return "", nil, &FieldError{Field: "expired", Reason: "invalid"}
 	}

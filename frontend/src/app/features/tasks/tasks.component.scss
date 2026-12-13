@@ -80,6 +80,12 @@ app-error-state {
   margin-bottom: var(--nw-space-4);
 }
 
+.expired-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nw-space-1);
+}
+
 .select,
 .input {
   min-height: 44px;

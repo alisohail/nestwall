@@ -2015,9 +2015,16 @@ paths:
         - name: expired
           in: query
           required: false
-          description: When true, only to-do or rejected copies whose occurrence was missed (ran out of time). These cannot be completed any more.
+          description: When true, list missed open copies and parent-skipped copies. These cannot be completed any more.
           schema:
             type: boolean
+        - name: expired_kind
+          in: query
+          required: false
+          description: When expired=true, optionally narrow the list to missed open copies or skipped copies.
+          schema:
+            type: string
+            enum: [missed, skipped]
         - name: category
           in: query
           required: false
@@ -2461,6 +2468,68 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: The copy is not submitted (invalid_transition, params.status and params.action), or the task is archived (task_archived).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+  /api/v1/tasks/{id}/approve-missed:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Task occurrence UUID.
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Tasks]
+      summary: Approve an expired or skipped copy
+      description: >
+        Requires `tasks.approve`. Approves the named member's `skipped` copy, or their
+        `to_do` or `rejected` copy after expiry. Does not change checklist ticks or other
+        assignees. Records a late completion, applies the task's late-points percentage
+        (full points if unset), and cancels or refunds the copy's expiry penalty.
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFHeader'
+        - name: If-Match
+          in: header
+          required: false
+          description: A quoted version, if supplied. A different shared definition version does not prevent approval of an eligible copy.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskActionRequest'
+      responses:
+        '200':
+          description: Updated task, with its new ETag
+          headers:
+            ETag:
+              description: The new task version, quoted.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The copy is not eligible for missed approval (invalid_transition), or the task is archived (task_archived).
           content:
             application/json:
               schema:
@@ -4625,6 +4694,57 @@ paths:
               description: The request version, quoted.
               schema:
                 type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedeemResult'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/rewards/{id}/redeem-for:
+    post:
+      tags: [Redemptions]
+      summary: Request a reward for a child
+      description: |
+        Parent role only. The selected member must be an active child in the parent's family. The child's eligibility, balance, and redemption limits apply. Approval-required requests are pending and can be approved separately, including by the submitting parent. The child owns the request; the parent is recorded as the actor. Reuse an idempotency key only when retrying the same reward for the same child.
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFHeader'
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, maxLength: 100 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [member_id]
+              properties:
+                member_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Request replayed without spending points again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedeemResult'
+        '201':
+          description: Request created.
           content:
             application/json:
               schema:

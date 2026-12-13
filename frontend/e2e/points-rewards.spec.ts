@@ -119,6 +119,95 @@ test('child earns 20 points, redeems a reward, replays change nothing', async ({
   }
 });
 
+test('parent requests a reward for a child and approves it separately', async ({ browser, page }) => {
+  const childContext = await browser.newContext();
+  try {
+    const childPage = await childContext.newPage();
+    await signIn(page, PARENT.userId, PARENT.password);
+    const childId = await childMemberId(page);
+    const reward = await createReward(page, 'E2E Parent-requested movie');
+    const award = await page.request.post(`/api/v1/family/members/${childId}/points`, {
+      data: { type: 'bonus', points: REWARD.cost, reason: 'Fund parent-requested reward' },
+      headers: { 'X-CSRF-Token': await csrfToken(page), 'Idempotency-Key': 'parent-request-points' },
+    });
+    expect(award.status(), await award.text()).toBe(201);
+
+    await signIn(childPage, CHILD.userId, CHILD.password);
+    const start = await myPoints(childPage);
+    const denied = await childPage.request.post(`/api/v1/rewards/${reward.id}/redeem-for`, {
+      data: { member_id: childId },
+      headers: { 'X-CSRF-Token': await csrfToken(childPage), 'Idempotency-Key': 'child-cannot-submit-for' },
+    });
+    expect(denied.status()).toBe(403);
+
+    await page.goto('/rewards');
+    await page.getByTestId(`admin-reward-${reward.id}`).getByTestId('reward-request-child').click();
+    await page.getByTestId('reward-request-member').selectOption(childId);
+    await page.getByTestId('reward-request-child-submit').click();
+    await expect(page.getByTestId('admin-notice')).toContainText('waiting in Approvals');
+    const pending = await redemptionFor(page, reward.id);
+    expect(pending.status).toBe('pending');
+    expect(await myPoints(childPage)).toEqual({ balance: start.balance - REWARD.cost, reserved: start.reserved + REWARD.cost });
+
+    await page.goto('/approvals');
+    await page.getByTestId('tab-requests').click();
+    const request = page.getByTestId(`request-${pending.id}`);
+    await request.getByTestId('request-approve').click();
+    await expect(request).toHaveCount(0);
+    await childPage.goto('/rewards');
+    await expect(childPage.getByTestId(`request-${pending.id}`).locator('.badge.ok')).toBeVisible();
+  } finally {
+    await childContext.close();
+  }
+});
+
+test('parent approves a skipped task from Missed and credits late points once', async ({ browser, page }) => {
+  const childContext = await browser.newContext();
+  try {
+    const childPage = await childContext.newPage();
+    await signIn(page, PARENT.userId, PARENT.password);
+    const childId = await childMemberId(page);
+    const title = 'E2E skipped job';
+    const headers = { 'X-CSRF-Token': await csrfToken(page) };
+    const created = await page.request.post('/api/v1/tasks', {
+      data: {
+        title, points: 10, late_points_percent: 40, due_date: todayInFamilyZone(),
+        approval_required: true, assignee_ids: [childId],
+      },
+      headers,
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    const data = { member_id: childId };
+    const skipped = await page.request.post(`/api/v1/tasks/${id}/miss`, { data, headers });
+    expect(skipped.ok(), await skipped.text()).toBeTruthy();
+
+    await signIn(childPage, CHILD.userId, CHILD.password);
+    const start = await myPoints(childPage);
+    const path = `/api/v1/tasks/${id}/approve-missed`;
+    const denied = await childPage.request.post(path, {
+      data, headers: { 'X-CSRF-Token': await csrfToken(childPage) },
+    });
+    expect(denied.status()).toBe(403);
+
+    await page.goto('/tasks?tab=expired');
+    const row = page.getByTestId('task-row').filter({ hasText: title });
+    await expect(row.getByTestId('task-skipped-tag')).toBeVisible();
+    await row.getByTestId('task-approve-missed').click();
+    await expect(page.getByRole('dialog')).toContainText('late-points rate');
+    await page.getByTestId('task-confirm-ok').click();
+    await expect(row).toHaveCount(0);
+    await page.getByTestId('tasks-tab-approved').click();
+    await expect(row).toBeVisible();
+
+    const replay = await page.request.post(path, { data, headers });
+    expect(replay.status()).toBe(409);
+    expect(await myPoints(childPage)).toEqual({ balance: start.balance + 4, reserved: start.reserved });
+  } finally {
+    await childContext.close();
+  }
+});
+
 async function csrfToken(page: Page): Promise<string> {
   const cookie = (await page.context().cookies()).find((c) => c.name === 'nestwall-csrf');
   if (!cookie) {
@@ -146,9 +235,9 @@ async function childMemberId(page: Page): Promise<string> {
   return child.id;
 }
 
-async function createReward(page: Page): Promise<{ id: string }> {
+async function createReward(page: Page, name = REWARD.name): Promise<{ id: string }> {
   const res = await page.request.post('/api/v1/rewards', {
-    data: { name: REWARD.name, icon: REWARD.icon, cost: REWARD.cost, status: 'active', approval_required: true },
+    data: { name, icon: REWARD.icon, cost: REWARD.cost, status: 'active', approval_required: true },
     headers: { 'X-CSRF-Token': await csrfToken(page) },
   });
   expect(res.status()).toBe(201);

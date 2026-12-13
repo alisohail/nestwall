@@ -1310,7 +1310,19 @@
       "sent": "[=== Reequeest seent. ===]"
     },
     "parent": {
-      "soon": "[=== Paarent reewaards aare coomiing soon. ===]"
+      "soon": "[=== Paarent reewaards aare coomiing soon. ===]",
+      "action": "[=== Reequeest foor chiild ===]",
+      "title": "[=== Reequeest {{ name }} foor aa chiild ===]",
+      "child": "[=== Chiild ===]",
+      "select_child": "[=== Seeleect aa chiild ===]",
+      "hold": "[=== {{ count }} pooints wiill bee heeld froom thee chiild's baalance untiil aapprooval. ===]",
+      "spend": "[=== {{ count }} pooints wiill bee speent froom thee chiild's baalance immeediaately. ===]",
+      "pending": "[=== Reequeest seent. Iit iis waaitiing iin Aapproovals. ===]",
+      "redeemed": "[=== Reewaard reedeemed foor thee chiild. ===]",
+      "insufficient_points": "[=== Thiis chiild dooes noot haave eenough pooints foor thee reewaard. ===]",
+      "limit_reached": "[=== Thiis chiild haas reeached thee liimit foor thee reewaard. ===]",
+      "child_not_found": "[=== Thiis chiild iis noo loongeer aan aactive meembeer. ===]",
+      "reward_not_found": "[=== Thiis reewaard iis noo loongeer aavailaable too thiis chiild. ===]"
     },
     "entry": {
       "task_award": "[=== Taask coompleeted ===]",
@@ -2797,13 +2809,18 @@
       "upcoming": "[=== Upcoomiing ===]",
       "submitted": "[=== Waaiitiing aapproovaal ===]",
       "approved": "[=== Doone ===]",
+      "expired": "[=== Miisseed & skiipped ===]",
       "archived": "[=== Aarchiiveed ===]"
     },
     "filter": {
       "member": "[=== Fiilteer by peersoon ===]",
       "everyone": "[=== EEveeryoonee ===]",
       "category": "[=== Fiilteer by caateegoory ===]",
-      "category_all": "[=== AAll caateegooriiees ===]"
+      "category_all": "[=== AAll caateegooriiees ===]",
+      "expired_kind": "[=== Fiilteer miisseed aand skiipped taasks ===]",
+      "expired_all": "[=== AAll ===]",
+      "expired_missed": "[=== Miisseed ===]",
+      "expired_skipped": "[=== Skiipped ===]"
     },
     "status": {
       "to_do": "[=== Too doo ===]",
@@ -2841,6 +2858,7 @@
       "view": "[=== Viiew “{{title}}” ===]",
       "edit": "[=== Eedit “{{title}}” ===]",
       "mark_skipped": "[=== Maark “{{title}}” aas skiipped foor {{name}} ===]",
+      "approve_missed": "[=== Aapproovee “{{title}}” foor {{name}} ===]",
       "delete": "[=== Deelete “{{title}}” ===]",
       "delete_permanent": "[=== Deelete “{{title}}” peermaaneently ===]",
       "restore": "[=== Reestoore “{{title}}” ===]",
@@ -2881,6 +2899,11 @@
       "heading": "[=== Maarkeed skiipped? ===]",
       "message": "[=== Maark “{{title}}” aas skiipped foor {{name}}? Thhey wiill noot get aa penaalty, aand oother peeople oon thiis taask aare noot affected. ===]",
       "confirm": "[=== Maark aas skiipped ===]"
+    },
+    "approve_missed": {
+      "heading": "[=== Aapproovee froom Miisseed? ===]",
+      "message": "[=== Aapproovee “{{title}}” foor {{name}}? Thiis uusees thee taask’s laatee-pooiints raatee aand reefuunds aany pooiints theey loost wheen iit eexpiireed. Uuncheeckeed steeps staay uuncheeckeed. ===]",
+      "confirm": "[=== Aapproovee ===]"
     },
     "delete_permanent": {
       "heading": "[=== Deelete “{{title}}” peermaaneently? ===]",

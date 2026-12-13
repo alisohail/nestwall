@@ -141,3 +141,53 @@ func TestReopenWithoutPenaltyWritesNothing(t *testing.T) {
 		t.Fatalf("reversal rows = %s, want 0", got)
 	}
 }
+
+func TestMissedApprovalAwardsLatePointsAndUndoesPenaltyOnce(t *testing.T) {
+	for _, state := range []string{"unsettled", "settled"} {
+		t.Run(state, func(t *testing.T) {
+			conn, f := penaltyDB(t)
+			grant(t, conn, f, 10, "g1")
+			penaltyDefinition(t, conn, f)
+			runMissed(t, conn)
+
+			ctx := context.Background()
+			if state == "settled" {
+				if n, err := SettlePenalties(ctx, conn, testNow); err != nil || n != 1 {
+					t.Fatalf("settle = %d, %v; want 1, nil", n, err)
+				}
+				if got := memberBalance(t, conn, f); got != 7 {
+					t.Fatalf("balance before approval = %d, want 7", got)
+				}
+			}
+			occ := missedOccurrence(t, conn)
+			if _, err := conn.Exec(
+				`UPDATE task_definitions SET points = 10, late_points_percent = 40
+				 WHERE id = (SELECT task_definition_id FROM task_occurrences WHERE id = ?)`, occ,
+			); err != nil {
+				t.Fatal(err)
+			}
+			e := approved(f, occ, true, dbTime(testNow))
+			e.ApprovedFromMissed = true
+			a := newAwards()
+			apply(t, conn, a, e)
+			apply(t, conn, a, e)
+
+			if n, err := SettlePenalties(ctx, conn, testNow); err != nil || n != 0 {
+				t.Fatalf("settle after approval = %d, %v; want 0, nil", n, err)
+			}
+			if got := memberBalance(t, conn, f); got != 14 {
+				t.Fatalf("balance = %d, want 14 (starting 10 plus 4 late points)", got)
+			}
+			if got := countEntries(t, conn, f, TaskAward); got != "1" {
+				t.Fatalf("task award rows = %s, want 1", got)
+			}
+			wantReversals := "0"
+			if state == "settled" {
+				wantReversals = "1"
+			}
+			if got := countEntries(t, conn, f, Reversal); got != wantReversals {
+				t.Fatalf("reversal rows = %s, want %s", got, wantReversals)
+			}
+		})
+	}
+}

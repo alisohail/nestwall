@@ -1,7 +1,8 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { getTranslocoTestingModule } from '../../core/transloco/transloco-testing.module';
 import { FamilyService } from '../family/family.service';
@@ -50,5 +51,63 @@ describe('Parent task list', () => {
     expect(update).toHaveBeenCalledWith('t1', expect.objectContaining({
       title: 'Make bed again', expiry_mode: 'family', assignee_ids: ['m1'],
     }), 3, undefined);
+  });
+
+  it('offers approval only on eligible Missed rows and reports a failed decision', async () => {
+    const due = {
+      id: 't1', title: 'Make bed', member_id: 'm1', status: 'to_do', version: 3,
+      due_date: '2026-10-09', due_at: '2026-10-09T17:00:00Z', priority: 'normal',
+    };
+    const skipped = { ...due, member_id: 'm2', status: 'skipped' };
+    const approveMissed = vi.fn().mockReturnValue(throwError(() => ({ status: 409, code: 'invalid_transition' })));
+    const canApprove = signal(false);
+    const list = vi.fn(({ expiredKind }: { expired?: boolean; expiredKind?: string }) =>
+      of({ tasks: expiredKind === 'missed' ? [due] : expiredKind === 'skipped' ? [skipped] : [due, skipped], next_cursor: null }),
+    );
+    TestBed.configureTestingModule({
+      imports: [getTranslocoTestingModule()],
+      providers: [
+        provideRouter([{ path: 'tasks', component: TasksComponent }]),
+        { provide: AuthService, useValue: {
+          currentUser: () => null, loadPermissions: () => of([]),
+          can: (key: string) => key === 'tasks.approve' && canApprove(),
+        } },
+        { provide: FamilyService, useValue: {} },
+        { provide: TasksService, useValue: {
+          list,
+          counts: () => of(null), approveMissed,
+        } },
+      ],
+    });
+    const harness = await RouterTestingHarness.create('/tasks?tab=expired');
+    const root = harness.routeNativeElement!;
+    const actions = () => root.querySelectorAll<HTMLButtonElement>('[data-testid="task-approve-missed"]');
+    expect(actions()).toHaveLength(0);
+    root.querySelector<HTMLButtonElement>('[data-testid="expired-kind-missed"]')!.click();
+    harness.detectChanges();
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ expiredKind: 'missed' }));
+    expect(actions()).toHaveLength(0);
+    root.querySelector<HTMLButtonElement>('[data-testid="expired-kind-skipped"]')!.click();
+    harness.detectChanges();
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ expiredKind: 'skipped' }));
+    expect(actions()).toHaveLength(0);
+    root.querySelector<HTMLButtonElement>('[data-testid="expired-kind-all"]')!.click();
+    harness.detectChanges();
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ expiredKind: undefined }));
+    canApprove.set(true);
+    harness.detectChanges();
+    expect(actions()).toHaveLength(2);
+    root.querySelector('[data-testid="task-skipped-tag"]')!.closest('[data-testid="task-row"]')!
+      .querySelector<HTMLButtonElement>('[data-testid="task-approve-missed"]')!.click();
+    harness.detectChanges();
+    expect(approveMissed).not.toHaveBeenCalled();
+    root.querySelector<HTMLButtonElement>('[data-testid="task-confirm-ok"]')!.click();
+    harness.detectChanges();
+    expect(approveMissed).toHaveBeenCalledWith('t1', 'm2');
+    expect(root.textContent).toContain('This task was changed by someone else.');
+
+    root.querySelector<HTMLButtonElement>('[data-testid="tasks-tab-overdue"]')!.click();
+    harness.detectChanges();
+    expect(actions()).toHaveLength(0);
   });
 });

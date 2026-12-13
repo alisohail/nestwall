@@ -118,8 +118,8 @@ func postPenalty(ctx context.Context, tx *sql.Tx, now time.Time, p penalty) (int
 
 // SettlePenalties posts the penalty for each unsettled task penalty intent and marks the intent
 // settled, in the same transaction. A settled intent is never posted again, so each missed
-// occurrence is penalised once, even when the balance was zero at the time. An intent cancelled by
-// a reopen is never posted. It returns how many intents it settled. A failed intent stops the pass
+// occurrence is penalised once, even when the balance was zero at the time. A cancelled intent
+// is never posted. It returns how many intents it settled. A failed intent stops the pass
 // and is retried on the next run.
 func SettlePenalties(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
 	rows, err := db.QueryContext(ctx,
@@ -204,16 +204,18 @@ func settleIntent(ctx context.Context, db *sql.DB, now time.Time, intentID strin
 	return true, nil
 }
 
-// reopenedReason is the ledger reason for a penalty reversed because its task was reopened.
-const reopenedReason = "Reopened: task"
+const (
+	reopenedReason       = "Reopened: task"
+	approvedMissedReason = "Approved: missed task"
+)
 
-// undoExpiryPenalty undoes the expiry penalty of one member's copy when its occurrence is reopened.
+// undoExpiryPenalty undoes the expiry penalty of one member's copy.
 // It runs in the caller's transaction. An unsettled intent is cancelled, so the scheduler never
 // posts it. A penalty already posted is reversed once. The reversal is keyed on the penalty's
 // ledger row, the same key ReversePenalty uses, so a manual reversal and this one cannot both
 // refund it. A reopened occurrence is not penalised again when it is missed a second time, because
 // the intent row for the member and occurrence still exists.
-func undoExpiryPenalty(ctx context.Context, tx *sql.Tx, now time.Time, familyID, memberID, occurrenceID string) error {
+func undoExpiryPenalty(ctx context.Context, tx *sql.Tx, now time.Time, familyID, memberID, occurrenceID, reason string) error {
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE task_penalty_intents SET cancelled_at = ?
 		 WHERE family_id = ? AND task_occurrence_id = ? AND family_member_id = ?
@@ -257,7 +259,7 @@ func undoExpiryPenalty(ctx context.Context, tx *sql.Tx, now time.Time, familyID,
 			MemberID:       memberID,
 			Type:           Reversal,
 			Amount:         -p.amount,
-			Reason:         reopenedReason,
+			Reason:         reason,
 			ReferenceType:  "points_ledger",
 			ReferenceID:    p.id,
 			IdempotencyKey: "reversal:" + p.id,

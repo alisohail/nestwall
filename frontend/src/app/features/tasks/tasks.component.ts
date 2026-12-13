@@ -83,12 +83,14 @@ export class TasksComponent {
   today = signal(todayIso(new Date(), this.auth.currentUser()?.family?.timezone));
 
   readonly tabs = TASK_TABS;
+  readonly expiredKinds = ['all', 'missed', 'skipped'] as const;
   /** Count per tab, or null until the first load. A tab shows no count while it is null. */
   tabCounts = signal<TaskTabCounts | null>(null);
   memberFilter = signal('');
   tab = signal<TaskTab>('today');
   bonusTab = signal(false);
   categoryFilter = signal('');
+  expiredKind = signal<'all' | 'missed' | 'skipped'>('all');
 
   viewing = signal<ViewTarget | null>(null);
   pendingComplete = signal<TaskListItem | null>(null);
@@ -96,6 +98,8 @@ export class TasksComponent {
   pendingArchive = signal<TaskListItem | null>(null);
   pendingMissed = signal<TaskListItem | null>(null);
   markingMissed = signal(false);
+  pendingMissedApproval = signal<TaskListItem | null>(null);
+  approvingMissed = signal(false);
   pendingDelete = signal<TaskListItem | null>(null);
   deleting = signal(false);
   restoringId = signal<string | null>(null);
@@ -193,6 +197,11 @@ export class TasksComponent {
     this.reload();
   }
 
+  setExpiredKind(value: 'all' | 'missed' | 'skipped'): void {
+    this.expiredKind.set(value);
+    this.reload();
+  }
+
   view(item: TaskListItem): void {
     this.viewing.set({ taskId: item.id, memberId: item.member_id });
   }
@@ -284,6 +293,31 @@ export class TasksComponent {
       error: (err) => {
         this.markingMissed.set(false);
         this.pendingMissed.set(null);
+        this.actionError.set(taskErrorKey(err));
+        this.refresh();
+      },
+    });
+  }
+
+  canApproveMissed(item: TaskListItem): boolean {
+    return this.tab() === 'expired' && !item.archived && this.auth.can('tasks.approve') &&
+      (isOpenTask(item.status) || item.status === 'skipped');
+  }
+
+  confirmMissedApproval(): void {
+    const item = this.pendingMissedApproval();
+    if (!item || this.approvingMissed()) return;
+    this.approvingMissed.set(true);
+    this.actionError.set(null);
+    this.service.approveMissed(item.id, item.member_id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.approvingMissed.set(false);
+        this.pendingMissedApproval.set(null);
+        this.refresh();
+      },
+      error: (err) => {
+        this.approvingMissed.set(false);
+        this.pendingMissedApproval.set(null);
         this.actionError.set(taskErrorKey(err));
         this.refresh();
       },
@@ -422,6 +456,8 @@ export class TasksComponent {
     this.listError.set(null);
     this.loadState.set('loading');
     this.loadCounts();
+    const selectedExpiredKind = this.expiredKind();
+    const expiredKind = selectedExpiredKind === 'all' ? undefined : selectedExpiredKind;
     this.service
       .list({
         member: this.memberFilter() || undefined,
@@ -430,6 +466,7 @@ export class TasksComponent {
         category: this.categoryFilter() || undefined,
         archived: this.tab() === 'archived' || undefined,
         expired: this.tab() === 'expired' || undefined,
+        expiredKind: this.tab() === 'expired' ? expiredKind : undefined,
         cursor: this.pageCursors[page] ?? null,
         limit: PAGE_SIZE,
       })

@@ -88,6 +88,15 @@ describe("TasksService", () => {
     req.flush({ tasks: [], next_cursor: null });
   });
 
+  it("narrows the expired list by kind", () => {
+    service.list({ expired: true, expiredKind: "skipped" }).subscribe();
+    const req = http.expectOne(
+      "/api/v1/tasks?expired=true&expired_kind=skipped",
+    );
+    expect(req.request.method).toBe("GET");
+    req.flush({ tasks: [], next_cursor: null });
+  });
+
   it("permanently deletes an archived task and sends its version as If-Match", () => {
     service.deleteTask("t1", 3).subscribe();
     const req = http.expectOne("/api/v1/tasks/t1");

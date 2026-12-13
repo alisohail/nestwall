@@ -77,6 +77,7 @@ func newFixture(t *testing.T) fixture {
 	mux.HandleFunc("DELETE /api/v1/tasks/{id}", h.DeleteTask)
 	mux.HandleFunc("POST /api/v1/tasks/{id}/complete", h.Complete)
 	mux.HandleFunc("POST /api/v1/tasks/{id}/approve", h.Approve)
+	mux.HandleFunc("POST /api/v1/tasks/{id}/approve-missed", h.ApproveMissed)
 	mux.HandleFunc("POST /api/v1/tasks/{id}/reject", h.Reject)
 	mux.HandleFunc("POST /api/v1/tasks/{id}/skip", h.Skip)
 	mux.HandleFunc("POST /api/v1/tasks/{id}/miss", h.MarkMissedByParent)

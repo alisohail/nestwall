@@ -64,6 +64,11 @@
           <p class="muted small summary">
             {{ childrenText(reward) }}
           </p>
+          @if (auth.isParent() && reward.status === 'active' && reward.in_window && eligibleChildren(reward).length) {
+            <button type="button" class="btn primary sm" data-testid="reward-request-child" (click)="openRequest(reward)">
+              {{ 'rewards.parent.action' | transloco }}
+            </button>
+          }
           <div class="card-actions">
             <button
               type="button"
@@ -93,6 +98,34 @@
         </button>
       </li>
     </ul>
+  }
+
+  @if (requestTarget(); as target) {
+    <div class="modal-bg" role="presentation" (click)="$event.target === $event.currentTarget ? closeRequest() : null">
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="reward-request-child-title" data-testid="reward-request-child-dialog">
+        <h2 id="reward-request-child-title">{{ 'rewards.parent.title' | transloco: { name: target.name } }}</h2>
+        <p class="sub">{{ (target.approval_required ? 'rewards.parent.hold' : 'rewards.parent.spend') | transloco: { count: target.cost } }}</p>
+        <div class="field">
+          <label for="reward-request-member">{{ 'rewards.parent.child' | transloco }}</label>
+          <select id="reward-request-member" class="select" data-testid="reward-request-member"
+            [ngModel]="requestMemberId()" (ngModelChange)="selectRequestChild($event)" [disabled]="busy()">
+            <option value="">{{ 'rewards.parent.select_child' | transloco }}</option>
+            @for (child of requestChildren(); track child.id) {
+              <option [value]="child.id">{{ child.display_name }}</option>
+            }
+          </select>
+        </div>
+        @if (requestError(); as error) {
+          <p class="hint err" role="alert" data-testid="reward-request-child-error">{{ error | transloco }}</p>
+        }
+        <div class="modal-foot">
+          <span class="grow"></span>
+          <button type="button" class="btn ghost" [disabled]="busy()" (click)="closeRequest()">{{ 'rewards.admin.cancel' | transloco }}</button>
+          <button type="button" class="btn primary" data-testid="reward-request-child-submit"
+            [disabled]="busy() || !requestMemberId()" (click)="confirmRequest()">{{ 'rewards.card.request' | transloco }}</button>
+        </div>
+      </section>
+    </div>
   }
 
   @if (deleteTarget(); as target) {

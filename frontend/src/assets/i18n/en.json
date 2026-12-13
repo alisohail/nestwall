@@ -1285,7 +1285,19 @@
       "sent": "Request sent."
     },
     "parent": {
-      "soon": "Parent rewards are coming soon."
+      "soon": "Parent rewards are coming soon.",
+      "action": "Request for child",
+      "title": "Request {{ name }} for a child",
+      "child": "Child",
+      "select_child": "Select a child",
+      "hold": "{{ count }} points will be held from the child's balance until approval.",
+      "spend": "{{ count }} points will be spent from the child's balance immediately.",
+      "pending": "Request sent. It is waiting in Approvals.",
+      "redeemed": "Reward redeemed for the child.",
+      "insufficient_points": "This child does not have enough points for the reward.",
+      "limit_reached": "This child has reached the limit for the reward.",
+      "child_not_found": "This child is no longer an active member.",
+      "reward_not_found": "This reward is no longer available to this child."
     },
     "entry": {
       "task_award": "Task completed",
@@ -2778,14 +2790,18 @@
       "upcoming": "Upcoming",
       "submitted": "Waiting approval",
       "approved": "Done",
-      "expired": "Missed",
+      "expired": "Missed & skipped",
       "archived": "Archived"
     },
     "filter": {
       "member": "Filter by person",
       "everyone": "Everyone",
       "category": "Filter by category",
-      "category_all": "All categories"
+      "category_all": "All categories",
+      "expired_kind": "Filter missed and skipped tasks",
+      "expired_all": "All",
+      "expired_missed": "Missed",
+      "expired_skipped": "Skipped"
     },
     "status": {
       "to_do": "To do",
@@ -2822,6 +2838,7 @@
     "row": {
       "complete": "Mark “{{title}}” as done",
       "mark_skipped": "Mark “{{title}}” as skipped for {{name}}",
+      "approve_missed": "Approve “{{title}}” for {{name}}",
       "edit": "Edit “{{title}}”",
       "delete": "Delete “{{title}}”",
       "delete_permanent": "Delete “{{title}}” permanently",
@@ -2863,6 +2880,11 @@
       "heading": "Marked skipped?",
       "message": "Mark “{{title}}” as skipped for {{name}}? They will not get a penalty, and other people on this task are not affected.",
       "confirm": "Mark as skipped"
+    },
+    "approve_missed": {
+      "heading": "Approve from Missed?",
+      "message": "Approve “{{title}}” for {{name}}? This uses the task’s late-points rate and refunds any points they lost when it expired. Unchecked steps stay unchecked.",
+      "confirm": "Approve"
     },
     "delete_permanent": {
       "heading": "Delete “{{title}}” permanently?",

@@ -74,6 +74,28 @@
     </button>
   }
 
+  @if (tab() === "expired") {
+    <div
+      class="expired-filters"
+      role="group"
+      [attr.aria-label]="'tasks.filter.expired_kind' | transloco"
+      data-testid="expired-kind-filter"
+    >
+      @for (kind of expiredKinds; track kind) {
+        <button
+          type="button"
+          class="chip"
+          [class.on]="expiredKind() === kind"
+          [attr.aria-pressed]="expiredKind() === kind"
+          [attr.data-testid]="'expired-kind-' + kind"
+          (click)="setExpiredKind(kind)"
+        >
+          {{ "tasks.filter.expired_" + kind | transloco }}
+        </button>
+      }
+    </div>
+  }
+
   <div class="filter-selects">
     <select
       class="select"
@@ -333,6 +355,19 @@
                 >
               </button>
               @if (!item.archived) {
+                @if (canApproveMissed(item)) {
+                  <button
+                    type="button"
+                    class="icon-btn sm"
+                    data-testid="task-approve-missed"
+                    [attr.aria-label]="'tasks.row.approve_missed' | transloco: { title: item.title, name: memberOf(item)?.display_name ?? '' }"
+                    [attr.title]="'tasks.approve_missed.confirm' | transloco"
+                    [disabled]="approvingMissed()"
+                    (click)="pendingMissedApproval.set(item)"
+                  >
+                    <span class="material-icons" aria-hidden="true">check</span>
+                  </button>
+                }
                 @if (item.status === "to_do" && tab() !== "expired" && auth.can("tasks.manage")) {
                   <button
                     type="button"
@@ -487,6 +522,17 @@
     [busy]="markingMissed()"
     (confirmed)="confirmMissed()"
     (cancelled)="pendingMissed.set(null)"
+  />
+}
+
+@if (pendingMissedApproval(); as item) {
+  <app-task-confirm
+    [heading]="'tasks.approve_missed.heading' | transloco"
+    [message]="'tasks.approve_missed.message' | transloco: { title: item.title, name: memberOf(item)?.display_name ?? '' }"
+    [confirmLabel]="'tasks.approve_missed.confirm' | transloco"
+    [busy]="approvingMissed()"
+    (confirmed)="confirmMissedApproval()"
+    (cancelled)="pendingMissedApproval.set(null)"
   />
 }
 

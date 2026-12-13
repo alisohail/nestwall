@@ -33,6 +33,7 @@ const redemptionCols = `id, reward_id, family_member_id, status, cost,
 // Errors returned by the redemption functions. The handlers map them to HTTP responses.
 var (
 	ErrRedemptionNotFound     = errors.New("rewards: redemption not found")
+	ErrRedemptionChildNotFound = errors.New("rewards: active child not found in family")
 	ErrRewardUnavailable      = errors.New("rewards: reward is not active")
 	ErrOutsideWindow          = errors.New("rewards: reward is outside its window")
 	ErrLimitReached           = errors.New("rewards: redemption limit reached")
@@ -73,13 +74,14 @@ type RedemptionResult struct {
 	Replayed bool `json:"replayed"`
 }
 
-// Redeem requests a reward for the member. The window, limit and balance checks, the redemption
+// Redeem requests a reward for the actor, or an active child when called by a parent on their behalf.
+// The window, limit and balance checks, the redemption
 // row and its ledger entry all run in one transaction. The database takes its write lock at
 // BEGIN (_txlock=immediate), so two requests cannot both spend the same points.
 //
 // A repeated key from the same member returns the stored request. The same key with a different
 // reward is ErrRedemptionIdemConflict.
-func Redeem(ctx context.Context, db *sql.DB, clk clock.Clock, familyID, memberID, userID, rewardID, key string) (RedemptionResult, error) {
+func Redeem(ctx context.Context, db *sql.DB, clk clock.Clock, familyID, actorMemberID, userID, rewardID, key, childID string) (RedemptionResult, error) {
 	now := clk.Now()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -87,6 +89,19 @@ func Redeem(ctx context.Context, db *sql.DB, clk clock.Clock, familyID, memberID
 	}
 	defer tx.Rollback()
 
+	memberID := actorMemberID
+	if childID != "" {
+		if err := tx.QueryRowContext(ctx,
+			`SELECT m.id FROM family_members m JOIN users u ON u.id = m.user_id
+			 WHERE m.id = ? AND m.family_id = ? AND m.status = 'active' AND u.is_child = 1`,
+			childID, familyID,
+		).Scan(&memberID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return RedemptionResult{}, ErrRedemptionChildNotFound
+			}
+			return RedemptionResult{}, err
+		}
+	}
 	existing, err := scanRedemption(tx.QueryRowContext(ctx,
 		`SELECT `+redemptionCols+` FROM redemptions WHERE family_id = ? AND family_member_id = ? AND idempotency_key = ?`,
 		familyID, memberID, key))
@@ -177,13 +192,13 @@ func Redeem(ctx context.Context, db *sql.DB, clk clock.Clock, familyID, memberID
 		Amount:         -rw.Cost,
 		ReferenceType:  redemptionRef,
 		ReferenceID:    id,
-		ActorMemberID:  memberID,
+		ActorMemberID:  actorMemberID,
 		IdempotencyKey: "redemption:" + id,
 	}); err != nil {
 		return RedemptionResult{}, fmt.Errorf("post redemption: %w", err)
 	}
 	if err := audit.Record(ctx, tx, familyID, userID, "redemption.requested", "redemption", &id,
-		map[string]any{"reward_id": rewardID, "cost": rw.Cost, "status": status}); err != nil {
+		map[string]any{"reward_id": rewardID, "member_id": memberID, "cost": rw.Cost, "status": status}); err != nil {
 		return RedemptionResult{}, err
 	}
 	if status == statusPending {
@@ -194,13 +209,17 @@ func Redeem(ctx context.Context, db *sql.DB, clk clock.Clock, familyID, memberID
 		).Scan(&name); err != nil {
 			return RedemptionResult{}, fmt.Errorf("load member name: %w", err)
 		}
+		body := fmt.Sprintf("%s asked for \"%s\" and it needs your approval.", name, rw.Name)
+		if childID != "" {
+			body = fmt.Sprintf("A parent requested \"%s\" for %s. It needs your approval.", rw.Name, name)
+		}
 		if err := notifypolicy.NotifyParents(ctx, tx, notifypolicy.Notice{
 			FamilyID:  familyID,
 			SubjectID: memberID,
 			Kind:      "redemption_requested",
 			RefType:   "redemption",
 			RefID:     id,
-			Body:      fmt.Sprintf("%s asked for \"%s\" and it needs your approval.", name, rw.Name),
+			Body:      body,
 		}, now); err != nil {
 			return RedemptionResult{}, err
 		}

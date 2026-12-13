@@ -1,10 +1,11 @@
 import type { MockedObject } from "vitest";
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NEVER, Observable, of, throwError } from 'rxjs';
+import { AuthService } from '../../../core/auth/auth.service';
 import { getTranslocoTestingModule } from '../../../core/transloco/transloco-testing.module';
 import { mockOf } from '../../../testing/mock-of';
-import { FamilyService } from '../../family/family.service';
-import { Reward, RewardList } from '../rewards.models';
+import { FamilyService, MemberDetail } from '../../family/family.service';
+import { RedeemResult, Reward, RewardList } from '../rewards.models';
 import { RewardsService } from '../rewards.service';
 import { RewardsAdminComponent } from './rewards-admin.component';
 
@@ -29,6 +30,13 @@ function reward(over: Partial<Reward> = {}): Reward {
     };
 }
 
+function child(id: string, display_name: string): MemberDetail {
+    return {
+        id, display_name, user_id: id, role_id: 'child', role_name: 'Kid', status: 'active',
+        is_child: true, colour: '#666666', avatar_id: null, email: null, date_of_birth: null, gender: null,
+    };
+}
+
 describe('RewardsAdminComponent', () => {
     let fixture: ComponentFixture<RewardsAdminComponent>;
     let api: MockedObject<RewardsService>;
@@ -48,7 +56,8 @@ describe('RewardsAdminComponent', () => {
             create: vi.fn().mockName("RewardsService.create"),
             update: vi.fn().mockName("RewardsService.update"),
             archive: vi.fn().mockName("RewardsService.archive"),
-            settings: vi.fn().mockName("RewardsService.settings")
+            settings: vi.fn().mockName("RewardsService.settings"),
+            redeemForChild: vi.fn().mockName("RewardsService.redeemForChild"),
         });
         api.list.mockReturnValue(of({ rewards: [reward()] } as RewardList));
         api.settings.mockReturnValue(of({ approval_required_default: false }));
@@ -60,7 +69,8 @@ describe('RewardsAdminComponent', () => {
             imports: [RewardsAdminComponent, getTranslocoTestingModule()],
             providers: [
                 { provide: RewardsService, useValue: api },
-                { provide: FamilyService, useValue: { listMembers: () => of({ members: [] }) } as unknown as FamilyService },
+                { provide: AuthService, useValue: { isParent: () => true } },
+                { provide: FamilyService, useValue: { listMembers: () => of({ members: [child('m1', 'Ava'), child('m2', 'Sam')] }) } },
             ],
         }).compileComponents();
     });
@@ -77,6 +87,36 @@ describe('RewardsAdminComponent', () => {
         expect(el('[data-testid="admin-list"]')).toBeTruthy();
         expect(el('[data-testid="admin-reward-r1"]')).toBeTruthy();
         expect(el('[data-testid="reward-edit"]')).toBeTruthy();
+    });
+
+    it('offers only eligible children and keeps the request open until it succeeds', async () => {
+        api.list.mockReturnValue(of({ rewards: [reward({ eligible_member_ids: ['m1'], approval_required: true })] }));
+        const pending: RedeemResult = {
+            id: 'd1', reward_id: 'r1', member_id: 'm1', status: 'pending', cost: 50, balance: 25,
+            requested_at: '2026-12-13T15:00:00Z', decided_at: null, decided_by_member_id: null,
+            decision_reason: null, version: 1, replayed: false,
+        };
+        api.redeemForChild.mockReturnValueOnce(throwError(() => ({ code: 'insufficient_points' }))).mockReturnValue(of(pending));
+        build();
+        el<HTMLButtonElement>('[data-testid="reward-request-child"]')!.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        const select = el<HTMLSelectElement>('[data-testid="reward-request-member"]')!;
+        const submit = el<HTMLButtonElement>('[data-testid="reward-request-child-submit"]')!;
+        expect(Array.from(select.options).map((option) => option.value)).toEqual(['', 'm1']);
+        expect(submit.disabled).toBe(true);
+        select.value = 'm1';
+        select.dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+        submit.click();
+        fixture.detectChanges();
+        expect(el('[data-testid="reward-request-child-error"]')?.textContent).toContain('This child does not have enough points');
+        submit.click();
+        fixture.detectChanges();
+        expect(api.redeemForChild).toHaveBeenCalledWith('r1', 'm1', expect.any(String));
+        expect(api.redeemForChild.mock.calls[0]).toEqual(api.redeemForChild.mock.calls[1]);
+        expect(el('[data-testid="reward-request-child-dialog"]')).toBeNull();
+        expect(el('[data-testid="admin-notice"]')?.textContent).toContain('waiting in Approvals');
     });
 
     it('should hide archived rewards from the list', () => {

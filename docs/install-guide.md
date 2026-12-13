@@ -107,6 +107,8 @@ New tasks start with **Can still be done for: 1 day** after the due time. You ca
 
 Under **When does it expire?**, choose a duration, **End of due day**, or **Use family setting**. End of due day means midnight immediately after the due date in the family's time zone; the task is missed at that instant. A task without an end time is due at 11:59:59 PM, so it has almost no late grace period with this option. Repeating tasks use each occurrence's date. Task templates can save the same expiry choice. The family setting is used when selected (or when a duration is cleared); if no family cutoff is configured, the task does not expire.
 
+To give credit for an expired or skipped task, open **Tasks → Missed & skipped**. Use **All**, **Missed**, or **Skipped** to filter the list, then choose **Approve** on the person's row. Their copy moves to **Done** and earns the configured late-points percentage, or full points if there is no late percentage. Any points deducted when that copy expired are refunded. You can approve with required steps still unchecked; confirming does not tick them or change anyone else's copy.
+
 The task edit form includes **From date** and **Repeat**:
 
 - Changing the repeat or a repeating task's From date applies the saved changes to the selected occurrence and the series after it. Earlier occurrences keep their details. Other submitted, completed or partially checked copies are preserved and are not duplicated by the new schedule.
@@ -115,6 +117,10 @@ The task edit form includes **From date** and **Repeat**:
 - When the repeat and From date are unchanged, saving a repeating task still asks whether to change only that task or the whole repeating series. Whole-series detail edits can affect the details shown on past copies.
 
 Sent-back tasks return to the open task lists. Use the pencil to edit them. The expiry chip shows the time remaining, including a family cutoff, or **Expires: Never** if there is no cutoff.
+
+## Requesting rewards for a child
+
+On the parent **Rewards** page, choose **Request for child** on an available reward, then select an eligible child. The request uses that child's points and counts toward their redemption limit. If the reward requires approval, the points are held until a parent approves it in **Approvals**. The parent who submitted the request can approve it there. The child can see the request on their Rewards page.
 
 ## Calendar reminders
 

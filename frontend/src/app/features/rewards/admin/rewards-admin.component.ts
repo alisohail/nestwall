@@ -4,11 +4,13 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslocoModule, TranslocoService } from '@ngneat/transloco';
 import { FamilyService, MemberDetail } from '../../family/family.service';
 import { ApiError } from '../../../core/api/api-client.service';
+import { AuthService } from '../../../core/auth/auth.service';
 import { AvatarComponent } from '../../../shared/avatar/avatar.component';
 import { BannerComponent } from '../../../shared/ui/banner/banner.component';
 import { EmptyStateComponent } from '../../../shared/ui/empty-state/empty-state.component';
 import { LoadErrorComponent } from '../../../shared/ui/load-error/load-error.component';
 import { LoadingComponent } from '../../../shared/ui/loading/loading.component';
+import { newIdempotencyKey } from '../idempotency-key';
 import { LimitPeriod, Reward, RewardInput, RewardStatus } from '../rewards.models';
 import { RewardsService } from '../rewards.service';
 
@@ -52,6 +54,7 @@ const MAX_LIMIT = 1000;
     styleUrl: './rewards-admin.component.scss'
 })
 export class RewardsAdminComponent implements OnInit {
+  protected auth = inject(AuthService);
   private api = inject(RewardsService);
   private family = inject(FamilyService);
   private transloco = inject(TranslocoService);
@@ -78,6 +81,14 @@ export class RewardsAdminComponent implements OnInit {
     }
   });
   children = signal<MemberDetail[]>([]);
+  requestTarget = signal<Reward | null>(null);
+  requestMemberId = signal('');
+  requestError = signal<string | null>(null);
+  requestChildren = computed(() => {
+    const target = this.requestTarget();
+    return target ? this.eligibleChildren(target) : [];
+  });
+  private requestKey = '';
 
   /** True while the form is open. formTarget is the reward being edited, or null for a new one. */
   formOpen = signal(false);
@@ -201,6 +212,70 @@ export class RewardsAdminComponent implements OnInit {
           if (stale) {
             this.deleteTarget.set(null);
             this.load();
+          }
+        },
+      });
+  }
+
+  eligibleChildren(reward: Reward): MemberDetail[] {
+    const children = this.children();
+    return reward.eligible_member_ids.length
+      ? children.filter((child) => reward.eligible_member_ids.includes(child.id))
+      : children;
+  }
+
+  openRequest(reward: Reward): void {
+    this.requestTarget.set(reward);
+    this.selectRequestChild('');
+  }
+
+  selectRequestChild(memberId: string): void {
+    this.requestMemberId.set(memberId);
+    this.requestError.set(null);
+    this.requestKey = newIdempotencyKey();
+  }
+
+  closeRequest(): void {
+    if (!this.busy()) this.requestTarget.set(null);
+  }
+
+  confirmRequest(): void {
+    const reward = this.requestTarget();
+    if (!reward || this.busy()) return;
+    const child = this.requestChildren().find((member) => member.id === this.requestMemberId());
+    if (!child) {
+      this.requestError.set('rewards.parent.select_child');
+      return;
+    }
+    this.busy.set(true);
+    this.requestError.set(null);
+    this.api.redeemForChild(reward.id, child.id, this.requestKey)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (result) => {
+          this.busy.set(false);
+          this.closeRequest();
+          this.notice.set(result.status === 'pending' ? 'rewards.parent.pending'
+            : result.status === 'approved' ? 'rewards.parent.redeemed' : 'rewards.request.sent');
+        },
+        error: (err: unknown) => {
+          this.busy.set(false);
+          const code = this.errorCode(err);
+          switch (code) {
+            case 'insufficient_points':
+            case 'limit_reached':
+            case 'child_not_found':
+              this.requestError.set(`rewards.parent.${code}`);
+              break;
+            case 'outside_window':
+            case 'reward_unavailable':
+              this.requestError.set(`rewards.error.${code}`);
+              break;
+            case 'reward_not_found':
+              this.requestError.set('rewards.parent.reward_not_found');
+              break;
+            default:
+              this.requestError.set('rewards.error.generic');
           }
         },
       });
