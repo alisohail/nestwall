@@ -202,6 +202,55 @@ func TestImportFromLinkNeedsCalendarManage(t *testing.T) {
 	expectStatus(t, rec, http.StatusForbidden)
 }
 
+func TestLocalReminderFollowsFeedUID(t *testing.T) {
+	f := newFixture(t)
+	allowLoopback(f)
+	lf := newLinkedFeed(t, termICS)
+	created := createLinked(t, f, lf)
+	var id string
+	if err := f.db.QueryRow(`SELECT id FROM calendar_events WHERE import_id = ? AND feed_uid = 'swim@test'`, created.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/calendar/events/" + id
+	save := func(version string, minutes []int) *httptest.ResponseRecorder {
+		return f.do(t, f.parent, http.MethodPut, path+"/reminders",
+			map[string]any{"reminders": minutes}, map[string]string{"If-Match": version})
+	}
+	expectStatus(t, save(`"1"`, []int{15}), http.StatusNoContent)
+	expectStatus(t, save(`"1"`, []int{30}), http.StatusPreconditionFailed)
+	syncFeed := func(body, tag string) {
+		t.Helper()
+		lf.set(http.StatusOK, []byte(body), tag)
+		if err := f.h.syncImportFeed(context.Background(), f.a.FamilyID, created.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moved := strings.NewReplacer("Swimming", "Diving", "T090000", "T083000").Replace(string(termICS))
+	syncFeed(moved, `"v2"`)
+	ev := decodeEvent(t, f.do(t, f.parent, http.MethodGet, path, nil, nil))
+	if ev.Title != "Diving" || len(ev.Reminders) != 1 || ev.Reminders[0] != 15 {
+		t.Fatalf("after sync: %+v", ev)
+	}
+	due := time.Date(2026, 10, 12, 7, 15, 0, 0, time.UTC)
+	if sent := sendAt(t, f, due); sent != 1 {
+		t.Fatalf("sent %d reminders at the new time, want 1", sent)
+	}
+	syncFeed(moved, `"v3"`)
+	if sent := sendAt(t, f, due.Add(time.Minute)); sent != 0 {
+		t.Fatalf("sent %d duplicate reminders", sent)
+	}
+	expectStatus(t, save(`"4"`, []int{}), http.StatusNoContent)
+	withAlarm := strings.Replace(string(termICS), "SUMMARY:Swimming",
+		"SUMMARY:Swimming\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT30M\r\nEND:VALARM", 1)
+	syncFeed(withAlarm, `"v4"`)
+	ev = decodeEvent(t, f.do(t, f.parent, http.MethodGet, path, nil, nil))
+	if len(ev.Reminders) != 0 {
+		t.Fatalf("cleared reminders returned: %v", ev.Reminders)
+	}
+	syncFeed(strings.ReplaceAll(moved, "swim@test", "other@test"), `"v5"`)
+	expectStatus(t, f.do(t, f.parent, http.MethodGet, path, nil, nil), http.StatusNotFound)
+}
+
 func TestRefreshKeepsEventsWhenUnchanged(t *testing.T) {
 	f := newFixture(t)
 	allowLoopback(f)

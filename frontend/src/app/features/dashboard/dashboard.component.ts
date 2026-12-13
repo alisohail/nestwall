@@ -14,7 +14,7 @@ import { AgendaBandComponent } from '../calendar/agenda-band/agenda-band.compone
 import { WeatherTileComponent } from '../weather/weather-tile.component';
 import { BonusService } from '../bonus/bonus.service';
 import { BonusClaim, BonusTask } from '../bonus/bonus.models';
-import { taskErrorKey } from '../tasks/tasks.format';
+import { isOpenTask, taskErrorKey } from '../tasks/tasks.format';
 import { TasksService } from '../tasks/tasks.service';
 import { WallDeviceView, WallDevicesService } from '../settings/wall-devices/wall-devices.service';
 import { DashboardActivity, DashboardApproval, DashboardItem, DashboardPerson, ParentDashboard } from './dashboard.models';
@@ -315,7 +315,7 @@ export class DashboardComponent {
 
   /** An open copy whose due time has passed. Matches the task list rule. */
   isOverdue(item: DashboardItem): boolean {
-    return item.status === 'to_do' && Date.parse(item.due_at) < Date.now();
+    return isOpenTask(item.status) && Date.parse(item.due_at) < Date.now();
   }
 
   percentOf(person: DashboardPerson): number {

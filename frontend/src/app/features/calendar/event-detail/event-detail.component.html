@@ -1,7 +1,7 @@
 <div class="modal-bg" role="presentation" (click)="onBackdrop($event)">
   <div class="modal detail" role="dialog" aria-modal="true" aria-labelledby="detail-title" data-testid="event-detail" [style.--c]="pill().colour">
     <header class="head">
-      <span class="kind">{{ (isTask() ? 'calendar.detail.kind_task' : 'calendar.detail.kind_event') | transloco }}</span>
+      <span class="kind">{{ ('calendar.detail.kind_' + item().kind) | transloco }}</span>
       <div class="actions">
         @if (isTask()) {
           @if (!viewOnly()) {
@@ -12,7 +12,11 @@
               <app-icon name="trash" [size]="18" />
             </button>
           }
-        } @else if (!viewOnly() && !synced()) {
+        } @else if (!viewOnly() && synced()) {
+          <button type="button" class="icon-btn" data-testid="detail-edit-reminders" [attr.aria-label]="'calendar.event.reminders' | transloco" [title]="'calendar.event.reminders' | transloco" (click)="edit.emit()">
+            <app-icon name="bell" [size]="18" />
+          </button>
+        } @else if (!viewOnly() && item().kind === 'event') {
           <button type="button" class="icon-btn" data-testid="detail-edit" [attr.aria-label]="'calendar.detail.edit' | transloco" [title]="'calendar.detail.edit' | transloco" (click)="edit.emit()">
             <app-icon name="pencil" [size]="18" />
           </button>
@@ -28,7 +32,13 @@
 
     <div class="title-row">
       <span class="bar" aria-hidden="true"></span>
-      <h2 id="detail-title" data-testid="detail-title">{{ item().title }}</h2>
+      <h2 id="detail-title" data-testid="detail-title">
+        @if (item().kind === 'birthday') {
+          {{ (item().age ? 'calendar.birthday.age' : 'calendar.birthday.title') | transloco: { name: item().title, age: item().age } }}
+        } @else {
+          {{ item().title }}
+        }
+      </h2>
     </div>
 
     <ul class="rows">

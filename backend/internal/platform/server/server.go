@@ -256,6 +256,7 @@ func New(cfg *config.Config, log *slog.Logger, clk clock.Clock, pool *sql.DB, ou
 	mux.Handle("POST /api/v1/calendar/events", permMiddleware(permissions.PermCalendarManage, calendarHandlers.CreateEvent))
 	mux.HandleFunc("GET /api/v1/calendar/events/{id}", permissions.Authenticated(pool, clk)(calendarHandlers.GetEvent))
 	mux.Handle("PUT /api/v1/calendar/events/{id}", permMiddleware(permissions.PermCalendarManage, calendarHandlers.UpdateEvent))
+	mux.Handle("PUT /api/v1/calendar/events/{id}/reminders", permMiddleware(permissions.PermCalendarManage, calendarHandlers.UpdateReminders))
 	mux.Handle("DELETE /api/v1/calendar/events/{id}", permMiddleware(permissions.PermCalendarManage, calendarHandlers.DeleteEvent))
 	mux.Handle("PUT /api/v1/calendar/events/{id}/occurrences/{date}", permMiddleware(permissions.PermCalendarManage, calendarHandlers.EditOccurrence))
 	mux.Handle("DELETE /api/v1/calendar/events/{id}/occurrences/{date}", permMiddleware(permissions.PermCalendarManage, calendarHandlers.CancelOccurrence))

@@ -1,13 +1,16 @@
 <div class="modal-bg" role="presentation" (click)="onBackdrop($event)">
   <form class="modal event-dialog" role="dialog" aria-modal="true" aria-labelledby="event-dialog-title" data-testid="event-dialog" (submit)="onSubmit($event)">
     <div class="head">
-      <h2 id="event-dialog-title">{{ (isEdit() ? 'calendar.event.edit' : 'calendar.event.new') | transloco }}</h2>
+      <h2 id="event-dialog-title">{{ event()?.imported ? event()?.title : ((isEdit() ? 'calendar.event.edit' : 'calendar.event.new') | transloco) }}</h2>
       <button type="button" class="icon-btn" data-testid="event-close" [disabled]="saving()" [attr.aria-label]="'calendar.event.cancel' | transloco" (click)="close()">
         <app-icon name="close" [size]="18" />
       </button>
     </div>
 
     <div class="col mt">
+      @if (event()?.imported) {
+        <p class="hint">{{ 'calendar.event.synced_reminders' | transloco }}</p>
+      } @else {
       @if (showScope()) {
         <div class="field">
           <span class="field-label">{{ 'calendar.event.scope' | transloco }}</span>
@@ -118,6 +121,7 @@
         }
       </fieldset>
 
+      }
       <fieldset class="field reminder-field" data-testid="event-reminders" [disabled]="occurrenceMode()">
         <legend class="field-label">{{ 'calendar.event.reminders' | transloco }}</legend>
         <div class="chips">

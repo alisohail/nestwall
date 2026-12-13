@@ -22,7 +22,7 @@ const (
 // icsParserVersion is stored with each linked calendar. Bump it when parseICS changes what it
 // stores, so linked calendars parsed by an older version are fetched again even if the source
 // reports no change.
-const icsParserVersion = 1
+const icsParserVersion = 2
 
 var (
 	errInvalidICS    = errors.New("invalid ics")

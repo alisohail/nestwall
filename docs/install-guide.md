@@ -114,6 +114,14 @@ The task edit form includes **From date** and **Repeat**:
 - Choose **Never** to keep the selected task as a one-off and remove the remaining untouched repeats. You can also add a repeat to an existing one-off task.
 - When the repeat and From date are unchanged, saving a repeating task still asks whether to change only that task or the whole repeating series. Whole-series detail edits can affect the details shown on past copies.
 
+Sent-back tasks return to the open task lists. Use the pencil to edit them. The expiry chip shows the time remaining, including a family cutoff, or **Expires: Never** if there is no cutoff.
+
+## Calendar reminders
+
+Open an imported event on the Calendar and select the bell to set a NestWall reminder. For a recurring event this applies to the whole series. It replaces the source alerts in NestWall only. Select the active reminder again and save to clear it.
+
+For linked calendars, sync once after upgrading. A reminder follows the event's unique ID within that calendar, even if the title or start time changes. Removing the event from the feed or replacing its ID removes the override on the next successful refresh.
+
 ## Everyday commands
 
 Run these in the `nestwall` folder.

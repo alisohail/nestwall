@@ -53,7 +53,30 @@ test('parent creates a recurring chore, child completes it, parent approves it',
     await childPage.getByTestId('task-confirm-ok').click();
     await expect(childPage.getByTestId('task-submitted')).toBeVisible();
 
-    // Parent: approve the submitted copy from the dashboard.
+    await page.goto('/approvals');
+    await page.getByTestId('task-send-back').click();
+    await page.getByTestId('send-back-note').fill('Please try again');
+    await page.getByTestId('send-back-submit').click();
+    await expect(page.getByTestId('send-back-dialog')).toBeHidden();
+    await page.goto('/tasks?tab=approved');
+    const sentBack = page.getByTestId('task-row').filter({ hasText: TEMPLATE.title });
+    await expect(page.getByTestId('tasks-empty').or(page.getByTestId('task-row')).first()).toBeVisible();
+    await expect(sentBack).toHaveCount(0);
+    await page.getByTestId('tasks-tab-today').click();
+    await expect(sentBack.getByTestId('task-expiry')).toContainText('Expires');
+    await sentBack.getByTestId('task-edit').click();
+    await page.getByLabel('Title', { exact: true }).fill(`${TEMPLATE.title} again`);
+    await page.getByTestId('task-form-submit').click();
+    await page.getByTestId('scope-prompt-save').click();
+    await expect(sentBack).toContainText(`${TEMPLATE.title} again`);
+
+    await childPage.goto(taskPath);
+    await expect(childPage.getByTestId('task-rejected')).toBeVisible();
+    await childPage.getByTestId('task-finish').click();
+    await childPage.getByTestId('task-confirm-ok').click();
+    await expect(childPage.getByTestId('task-submitted')).toBeVisible();
+
+    // Parent: approve the resubmitted copy from the dashboard.
     await page.goto('/dashboard');
     const approval = page.getByTestId('approval-row').filter({ hasText: TEMPLATE.title });
     await expect(approval).toHaveCount(1);

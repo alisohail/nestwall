@@ -51,7 +51,7 @@ type Response struct {
 // Summary holds the counts shown at the top of the dashboard.
 // TodayTotal leaves out skipped copies. TodayDone counts copies due today that the person has
 // finished: approved, or submitted and waiting for a parent. The person counts use the same rule.
-// Overdue counts to_do copies whose occurrence is past_due. WaitingApproval counts submitted copies.
+// Overdue counts open copies whose occurrence is past_due. WaitingApproval counts submitted copies.
 // WaitingRewards counts pending reward requests. PointsWeek sums the points earned this week by
 // the people in People.
 type Summary struct {
@@ -243,7 +243,7 @@ func (h *Handlers) summary(ctx context.Context, familyID, today string) (Summary
 		`SELECT
 			COALESCE(SUM(CASE WHEN o.due_date = ? AND oa.status != 'skipped' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN o.due_date = ? AND oa.status IN ('approved', 'submitted') THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN oa.status = 'to_do' AND o.status = 'past_due' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN oa.status IN ('to_do', 'rejected') AND o.status = 'past_due' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN oa.status = 'submitted' THEN 1 ELSE 0 END), 0)
 		`+copyBase,
 		today, today, familyID,
@@ -332,7 +332,7 @@ func (h *Handlers) people(ctx context.Context, familyID, today, weekStart, weekE
 func (h *Handlers) overdueByMember(ctx context.Context, familyID string) (map[string]int, error) {
 	rows, err := h.db.QueryContext(ctx,
 		`SELECT fm.id, COUNT(*)
-		   `+copyBase+` AND oa.status = 'to_do' AND o.status = 'past_due'
+		   `+copyBase+` AND oa.status IN ('to_do', 'rejected') AND o.status = 'past_due'
 		  GROUP BY fm.id`,
 		familyID,
 	)

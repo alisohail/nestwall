@@ -69,6 +69,7 @@ func newFixture(t *testing.T) fixture {
 	mux.HandleFunc("GET /api/v1/calendar/events/{id}", read(h.GetEvent))
 	mux.HandleFunc("GET /api/v1/calendar/range", read(h.Range))
 	mux.HandleFunc("PUT /api/v1/calendar/events/{id}", manage(permissions.PermCalendarManage, h.UpdateEvent))
+	mux.HandleFunc("PUT /api/v1/calendar/events/{id}/reminders", manage(permissions.PermCalendarManage, h.UpdateReminders))
 	mux.HandleFunc("DELETE /api/v1/calendar/events/{id}", manage(permissions.PermCalendarManage, h.DeleteEvent))
 	mux.HandleFunc("PUT /api/v1/calendar/events/{id}/occurrences/{date}",
 		manage(permissions.PermCalendarManage, h.EditOccurrence))

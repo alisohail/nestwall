@@ -588,6 +588,34 @@ paths:
           $ref: '#/components/responses/NotFound'
         '412':
           $ref: '#/components/responses/VersionConflict'
+  /api/v1/calendar/events/{id}/reminders:
+    put:
+      summary: Replace local reminders for all occurrences, including synced events
+      description: Requires calendar.manage. An empty array clears reminders. A local override follows the event UID within its calendar until the event disappears.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reminders]
+              properties:
+                reminders:
+                  type: array
+                  items: { type: integer, minimum: 0 }
+      responses:
+        '204':
+          description: Reminders updated.
+        '409':
+          description: Linked event needs a source UID. Refresh the calendar first.
+        '412':
+          description: Event changed since it was loaded.
   /api/v1/calendar/events/{id}/occurrences/{date}:
     parameters:
       - name: id
@@ -1980,7 +2008,7 @@ paths:
         - name: status
           in: query
           required: false
-          description: Only copies with this status.
+          description: Only copies with this status. The to_do filter includes rejected copies awaiting another attempt.
           schema:
             type: string
             enum: [to_do, submitted, approved, rejected, skipped]
@@ -5840,7 +5868,7 @@ components:
           description: The calendar the event is on. A manual calendar's id, or the import's id for an event placed on an imported or linked calendar.
         imported:
           type: boolean
-          description: True when the event was written by a feed sync. Feed events are read-only. Events a user adds to an imported calendar have imported set to false and can be edited.
+          description: True when the event was written by a feed sync. Only local reminders can be changed for feed events.
         id:
           type: string
           format: uuid
@@ -6049,7 +6077,7 @@ components:
           nullable: true
         imported:
           type: boolean
-          description: True when the event came from an imported calendar feed. Imported events are read-only here.
+          description: True for feed events. Only local reminders can be changed.
         reminders:
           type: array
           description: Minutes before the start that the event's reminders fire. Only set for events.

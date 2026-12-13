@@ -84,6 +84,7 @@ describe('EventDialogComponent', () => {
         calendar = mockOf<CalendarService>({
             createEvent: vi.fn().mockName("CalendarService.createEvent"),
             updateEvent: vi.fn().mockName("CalendarService.updateEvent"),
+            updateReminders: vi.fn().mockReturnValue(of(undefined)),
             editOccurrence: vi.fn().mockName("CalendarService.editOccurrence"),
             listSources: vi.fn().mockName("CalendarService.listSources"),
             listImports: vi.fn().mockName("CalendarService.listImports")
@@ -308,6 +309,17 @@ describe('EventDialogComponent', () => {
         fixture.detectChanges();
 
         expect(el(fixture, 'event-reminders-past')).toBeNull();
+    });
+
+    it('saves only local reminders for a repeating feed event', () => {
+        const fixture = create({ event: savedEvent({ imported: true, recurrence_rule: WEEKLY }), occurrence: DATE });
+        expect(el(fixture, 'event-scope-occurrence')).toBeNull();
+        expect(el(fixture, 'event-repeat')).toBeNull();
+        el(fixture, 'event-reminder-preset-15')!.click();
+        save(fixture);
+        expect(calendar.updateReminders).toHaveBeenCalledWith('ev1', [15], 3);
+        expect(calendar.updateEvent).not.toHaveBeenCalled();
+        expect(calendar.editOccurrence).not.toHaveBeenCalled();
     });
 
     it('groups imported calendars by type and creates an event on one with its id', () => {

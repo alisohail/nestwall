@@ -737,6 +737,8 @@
       "scope_series": "[=== Wholee seeries ===]",
       "scope_occurrence_hint": "[=== Oonly thee tiitle, daate aand tiime chaange. Peeoplee aand reepeaat staay aas thee yy aree. ===]",
       "reminders": "[=== Reemiinders ===]",
+      "synced_reminders": "[=== This reminder replaces calendar alerts in NestWall for all occurrences. It stays through syncs without changing the source calendar. ===]",
+      "sync_first": "[=== Sync this calendar first. The source must provide a stable event ID. ===]",
       "reminders_hint": "[=== Thee peeoplee oon thiis eeveent geet aan iin-aapp reemiinder beefoore iit staarts. ===]",
       "reminders_past": "[=== Soome reemiinders aree aalreeady paast fooor thiis staart tiime. They wiill noot bee sent. ===]",
       "reminders_occurrence_hint": "[=== Reemiinders beelong too thee wholee eeveent. Chaange them frrom thee wholee seeries. ===]",
@@ -793,6 +795,7 @@
     },
     "detail": {
       "kind_event": "[=== Eveent ===]",
+      "kind_birthday": "[=== Biirthdaay ===]",
       "kind_task": "[=== Taask deeaadliinee ===]",
       "close": "[=== Cloosee ===]",
       "edit": "[=== Ediit ===]",
@@ -2845,6 +2848,7 @@
       "archived_on": "[=== Aarchiiveed {{date}} ===]"
     },
     "expires_in": "[=== EExpiirees iin {{time}} ===]",
+    "expires_never": "[=== EExpiirees: Neever ===]",
     "duration": {
       "days_hours": "[=== {{days}} d {{hours}} h ===]",
       "hours": "[=== {{hours}} h ===]",

@@ -309,7 +309,11 @@ func listConditions(q url.Values) (string, []any, error) {
 		if !taskStatuses[raw] {
 			return "", nil, &FieldError{Field: "status", Reason: "invalid"}
 		}
-		add("oa.status = ?", raw)
+		if raw == taskStatusToDo {
+			where.WriteString(" AND oa.status IN ('to_do', 'rejected')")
+		} else {
+			add("oa.status = ?", raw)
+		}
 	}
 	if raw := q.Get("category"); raw != "" {
 		id := strings.ToLower(strings.TrimSpace(raw))

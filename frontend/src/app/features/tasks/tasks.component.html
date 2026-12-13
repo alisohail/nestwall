@@ -135,7 +135,7 @@
           [class.done]="item.status === 'approved'"
           data-testid="task-row"
         >
-          @if (item.status === "to_do" && !item.archived && tab() !== "expired" && auth.can('tasks.complete')) {
+          @if (isOpenTask(item.status) && !item.archived && tab() !== "expired" && auth.can('tasks.complete')) {
             <button
               type="button"
               class="check"
@@ -235,10 +235,12 @@
               }
               }
               @if (expiresIn(item); as left) {
-                <span class="badge amber">{{
+                <span class="badge amber" data-testid="task-expiry">{{
                   "tasks.expires_in"
                     | transloco: { time: (left.key | transloco: left.params) }
                 }}</span>
+              } @else if (isOpenTask(item.status) && !item.expires_at && !item.archived && tab() !== "expired") {
+                <span class="badge" data-testid="task-expiry">{{ "tasks.expires_never" | transloco }}</span>
               }
               @if (penaltyText(item); as p) {
                 <span class="badge">{{ p.key | transloco: p.params }}</span>

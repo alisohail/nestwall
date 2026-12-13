@@ -711,6 +711,8 @@
       "scope_series": "Whole series",
       "scope_occurrence_hint": "Only the title, date and time change. People and repeat stay as they are.",
       "reminders": "Reminders",
+      "synced_reminders": "This reminder replaces calendar alerts in NestWall for all occurrences. It stays through syncs without changing the source calendar.",
+      "sync_first": "Sync this calendar first. The source must provide a stable event ID.",
       "reminders_hint": "The people on this event get an in-app reminder before it starts.",
       "reminders_past": "Some reminders are already past for this start time. They will not be sent.",
       "reminders_occurrence_hint": "Reminders belong to the whole event. Change them from the whole series.",
@@ -768,6 +770,7 @@
     },
     "detail": {
       "kind_event": "Event",
+      "kind_birthday": "Birthday",
       "kind_task": "Task deadline",
       "close": "Close",
       "edit": "Edit",
@@ -2827,6 +2830,7 @@
       "archived_on": "Archived {{date}}"
     },
     "expires_in": "Expires in {{time}}",
+    "expires_never": "Expires: Never",
     "duration": {
       "days_hours": "{{days}} d {{hours}} h",
       "hours": "{{hours}} h",

@@ -431,6 +431,17 @@ describe('CalendarComponent', () => {
         expect((el(fixture, 'event-title') as HTMLInputElement).value).toBe('Swim');
     });
 
+    it('shows the birthday and age reached without event actions', () => {
+        calendar.range.mockReturnValue(of(range([event('Ava', { kind: 'birthday', age: 9, all_day: true })])));
+        const fixture = create();
+        (grid(fixture).querySelector('button.ev-pill') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        expect(el(fixture, 'event-detail')?.textContent).toContain('Birthday');
+        expect(el(fixture, 'detail-title')?.textContent).toContain('🎂 Ava turns 9 🎉');
+        expect(el(fixture, 'detail-edit')).toBeNull();
+        expect(el(fixture, 'detail-delete')).toBeNull();
+    });
+
     it('shows a synced event without edit or delete, and names its calendar', () => {
         calendar.range.mockReturnValue(of(range([event('Football', { event_id: 'ev2', calendar_id: 'cal1', calendar_name: 'School term', imported: true })])));
 
@@ -439,6 +450,7 @@ describe('CalendarComponent', () => {
         fixture.detectChanges();
 
         expect(el(fixture, 'detail-title')?.textContent).toContain('Football');
+        expect(el(fixture, 'detail-edit-reminders')).not.toBeNull();
         expect(el(fixture, 'detail-calendar')?.textContent).toContain('School term');
         expect(el(fixture, 'detail-synced')).not.toBeNull();
         expect(el(fixture, 'detail-edit')).toBeNull();

@@ -23,6 +23,7 @@ import {
   formatDay,
   formatTime,
   groupTasks,
+  isOpenTask,
   penaltyPoints,
   remaining,
   statusForTab,
@@ -61,6 +62,7 @@ interface ViewTarget {
     styleUrl: './tasks.component.scss'
 })
 export class TasksComponent {
+  readonly isOpenTask = isOpenTask;
   private service = inject(TasksService);
   private family = inject(FamilyService);
   private route = inject(ActivatedRoute);
@@ -200,14 +202,14 @@ export class TasksComponent {
   }
 
   askComplete(item: TaskListItem): void {
-    if (item.status === 'to_do' && !item.archived) this.pendingComplete.set(item);
+    if (isOpenTask(item.status) && !item.archived) this.pendingComplete.set(item);
   }
 
   /** A step can be ticked on the signed-in member's own copy, or on another member's copy with tasks.manage. Archived tasks cannot change. */
   canTickStep(item: TaskListItem): boolean {
     if (item.archived) return false;
     if (!this.auth.can('tasks.complete')) return false;
-    if (item.status !== 'to_do' && item.status !== 'rejected') return false;
+    if (!isOpenTask(item.status)) return false;
     const own = item.member_id === this.auth.currentUser()?.family?.member_id;
     return own || this.auth.can('tasks.manage');
   }
@@ -359,7 +361,7 @@ export class TasksComponent {
   }
 
   isOverdue(item: TaskListItem): boolean {
-    return !item.archived && item.status === 'to_do' && Date.parse(item.due_at) < Date.now();
+    return !item.archived && isOpenTask(item.status) && Date.parse(item.due_at) < Date.now();
   }
 
   /** Archive date for an archived row, in the family time zone. */
@@ -369,7 +371,7 @@ export class TasksComponent {
   }
 
   expiresIn(item: TaskListItem) {
-    return item.status === 'to_do' && item.expires_at ? remaining(item.expires_at) : null;
+    return isOpenTask(item.status) && item.expires_at ? remaining(item.expires_at) : null;
   }
 
   penaltyText(item: TaskListItem): { key: string; params: Record<string, number> } | null {

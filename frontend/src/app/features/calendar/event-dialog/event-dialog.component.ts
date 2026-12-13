@@ -32,6 +32,7 @@ function targetValue(event: Event): string {
 
 /** Message key for a failed save. Field errors from the server name the field that was wrong. */
 function errorKey(err: ApiError): string {
+  if (err.code === 'feed_uid_required') return 'calendar.event.sync_first';
   if (err.status === 412) return 'calendar.event.errors.conflict';
   if (err.status === 404) return 'calendar.event.errors.not_found';
   if (err.code === 'validation_failed') {
@@ -129,7 +130,7 @@ export class EventDialogComponent implements OnInit, AfterViewInit {
   readonly error = signal<string | null>(null);
 
   readonly isEdit = computed(() => this.event() !== null);
-  readonly showScope = computed(() => !!this.event()?.recurrence_rule && this.occurrence() !== null);
+  readonly showScope = computed(() => !this.event()?.imported && !!this.event()?.recurrence_rule && this.occurrence() !== null);
   readonly occurrenceMode = computed(() => this.showScope() && this.scope() === 'occurrence');
 
   // Set once from the event. The form fields above hold what the user sees.
@@ -139,6 +140,12 @@ export class EventDialogComponent implements OnInit, AfterViewInit {
   private spanDays = 0;
 
   ngOnInit(): void {
+    const event = this.event();
+    if (event?.imported) {
+      this.timeZone = event.time_zone;
+      this.fill(event, 'series');
+      return;
+    }
     this.family
       .listMembers()
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -166,7 +173,6 @@ export class EventDialogComponent implements OnInit, AfterViewInit {
         error: () => this.imports.set([]),
       });
 
-    const event = this.event();
     if (event) {
       this.timeZone = event.time_zone;
       this.version = event.version;
@@ -312,6 +318,7 @@ export class EventDialogComponent implements OnInit, AfterViewInit {
   }
 
   private problem(): string | null {
+    if (this.event()?.imported) return null;
     if (!this.title().trim()) return 'calendar.event.errors.title';
     if (this.calendarId() === '') return 'calendar.event.errors.calendar';
     if (!ISO_DATE.test(this.date())) return 'calendar.event.errors.date';
@@ -327,6 +334,7 @@ export class EventDialogComponent implements OnInit, AfterViewInit {
 
   private request(): Observable<unknown> {
     const event = this.event();
+    if (event?.imported) return this.calendar.updateReminders(event.id, this.reminderList(), event.version);
     const occurrence = this.occurrence();
     const title = this.title().trim();
     const location = this.location().trim() || null;
