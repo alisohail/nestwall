@@ -26,7 +26,7 @@ export interface CalendarItem {
   calendar_name?: string;
   /** Set for imported calendars. Local events take their colour from their people. */
   calendar_colour?: string;
-  /** True for an event that came from an imported feed. Those are read-only here. */
+  /** Feed content is read-only; reminders can be changed locally. */
   imported?: boolean;
   description?: string;
   location?: string;
@@ -122,6 +122,7 @@ export interface EventException {
 
 /** A local event as the server returns it. version is sent back as If-Match on update. */
 export interface EventDetail {
+  imported?: boolean;
   id: string;
   title: string;
   description: string | null;

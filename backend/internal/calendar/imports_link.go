@@ -129,12 +129,6 @@ func (h *Handlers) syncImportFeed(ctx context.Context, familyID, importID string
 	if err != nil {
 		return err
 	}
-	// Deleting the calendar's events also removes their changed occurrences and members. Events the
-	// user added to a linked calendar go too, since linked calendars take no new events.
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM calendar_events WHERE import_id = ? AND family_id = ?`, importID, familyID); err != nil {
-		return err
-	}
 	now := h.clock.Now()
 	if err := insertImportEvents(ctx, tx, familyID, createdBy, importID, memberIDs, parsed.Series, now); err != nil {
 		return err

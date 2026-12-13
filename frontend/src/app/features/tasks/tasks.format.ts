@@ -91,13 +91,17 @@ export function dueRangeForTab(
   }
 }
 
+export function isOpenTask(status: TaskStatus): boolean {
+  return status === "to_do" || status === "rejected";
+}
+
 /** Overdue is an open copy whose due time has passed. Other copies group by their due date. */
 export function dayGroup(
   item: TaskListItem,
   today: string,
   now: number = Date.now(),
 ): DayGroup {
-  if (item.status === "to_do" && Date.parse(item.due_at) < now)
+  if (isOpenTask(item.status) && Date.parse(item.due_at) < now)
     return "overdue";
   if (item.due_date < today) return "earlier";
   if (item.due_date === today) return "today";

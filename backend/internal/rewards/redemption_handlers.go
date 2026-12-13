@@ -18,6 +18,15 @@ type rejectRequest struct {
 // A new request returns 201. A replay returns 200 with the stored request. It requires
 // rewards.redeem.
 func (h *Handlers) RedeemReward(w http.ResponseWriter, r *http.Request) {
+	h.redeem(w, r, false)
+}
+
+// RedeemForChild handles the parent-only POST /api/v1/rewards/{id}/redeem-for.
+func (h *Handlers) RedeemForChild(w http.ResponseWriter, r *http.Request) {
+	h.redeem(w, r, true)
+}
+
+func (h *Handlers) redeem(w http.ResponseWriter, r *http.Request, onBehalf bool) {
 	familyID, userID, memberID, ok := h.actor(w, r)
 	if !ok {
 		return
@@ -28,9 +37,26 @@ func (h *Handlers) RedeemReward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := Redeem(r.Context(), h.db, h.clock, familyID, memberID, userID, r.PathValue("id"), key)
+	var childID string
+	if onBehalf {
+		var req struct {
+			MemberID string `json:"member_id"`
+		}
+		if !decodeReward(w, r, &req) {
+			return
+		}
+		childID = strings.TrimSpace(req.MemberID)
+		if childID == "" {
+			invalid(w, "member_id", "required")
+			return
+		}
+	}
+	res, err := Redeem(r.Context(), h.db, h.clock, familyID, memberID, userID, r.PathValue("id"), key, childID)
 	var short *InsufficientPointsError
 	switch {
+	case errors.Is(err, ErrRedemptionChildNotFound):
+		web.RespondError(w, http.StatusNotFound, "child_not_found", "Active child not found", nil)
+		return
 	case errors.Is(err, ErrRewardNotFound):
 		web.RespondError(w, http.StatusNotFound, "reward_not_found", "Reward not found", nil)
 		return

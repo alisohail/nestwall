@@ -86,6 +86,8 @@ export interface TaskListParams {
   archived?: boolean;
   /** Open copies whose occurrence was missed. */
   expired?: boolean;
+  /** Narrows the expired list to missed open copies or skipped copies. */
+  expiredKind?: "missed" | "skipped";
 }
 
 export interface TaskCategory extends TaskDefaults {

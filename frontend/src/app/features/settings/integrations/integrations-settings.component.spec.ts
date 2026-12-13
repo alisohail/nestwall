@@ -112,6 +112,27 @@ describe('IntegrationsSettingsComponent', () => {
         expect(fixture.nativeElement.textContent).toContain('Never');
     });
 
+    it('shows Never in the expiry column for a token without an expiry', () => {
+        api.list.mockReturnValue(of([token({ expires_at: null })]));
+        build();
+
+        expect(el('[data-testid="token-never-expires"]')?.textContent).toContain('Never');
+    });
+
+    it('labels each expiry option with its value and offers Never', () => {
+        build();
+        component.openNew();
+        fixture.detectChanges();
+
+        const labels = Array.from(fixture.nativeElement.querySelectorAll('#token-expiry option'), (o: Element) => o.textContent?.trim());
+        expect(labels).toEqual(['30 days', '90 days', '1 year', 'Never']);
+        expect(el('[data-testid="token-never-hint"]')).toBeNull();
+
+        component.expiryDays.set(0);
+        fixture.detectChanges();
+        expect(el('[data-testid="token-never-hint"]')).not.toBeNull();
+    });
+
     it('hides create and revoke without settings.manage', () => {
         grants = ['settings.view'];
         api.list.mockReturnValue(of([token()]));

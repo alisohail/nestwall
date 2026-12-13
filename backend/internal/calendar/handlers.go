@@ -174,6 +174,79 @@ func (h *Handlers) GetEvent(w http.ResponseWriter, r *http.Request) {
 	web.RespondJSON(w, http.StatusOK, resp)
 }
 
+// UpdateReminders changes only local alerts, never the event supplied by a calendar feed.
+func (h *Handlers) UpdateReminders(w http.ResponseWriter, r *http.Request) {
+	familyID, userID, ok := h.memberFamily(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	var req struct {
+		Reminders []int `json:"reminders"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.Reminders == nil {
+		h.rejectInvalid(w, "check reminders", fieldError("reminders", "required"))
+		return
+	}
+	minutes, err := normaliseReminders(req.Reminders)
+	if err != nil {
+		h.rejectInvalid(w, "check reminders", err)
+		return
+	}
+	ctx := r.Context()
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		h.internalError(w, "begin reminders", err)
+		return
+	}
+	defer tx.Rollback()
+	current, err := loadEvent(ctx, tx, familyID, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		notFound(w, "Event not found")
+		return
+	}
+	if err != nil {
+		h.internalError(w, "load event", err)
+		return
+	}
+	if !checkIfMatch(w, r, current.Version) {
+		return
+	}
+	now := h.clock.Now()
+	res, err := tx.ExecContext(ctx, `UPDATE calendar_events SET reminders_overridden = from_feed,
+		version = version + 1, updated_at = ? WHERE family_id = ? AND id = ? AND version = ?
+		AND (feed_uid IS NOT NULL OR from_feed = 0 OR import_id IN
+			(SELECT id FROM calendar_imports WHERE source_url_sealed IS NULL))`,
+		dbTime(now), familyID, id, current.Version)
+	if err != nil {
+		h.internalError(w, "update reminder preference", err)
+		return
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		h.internalError(w, "check reminder update", err)
+		return
+	} else if n == 0 {
+		web.RespondError(w, http.StatusConflict, "feed_uid_required", "Sync this calendar first. Linked events need a UID.", nil)
+		return
+	}
+	if err := replaceReminders(ctx, tx, familyID, id, minutes, current.StartsAt, now, current.Rule != nil, false); err != nil {
+		h.internalError(w, "replace reminders", err)
+		return
+	}
+	if err := audit.Record(ctx, tx, familyID, userID, "calendar_event.updated", "calendar_event", &id, nil); err != nil {
+		h.internalError(w, "audit reminders", err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		h.internalError(w, "commit reminders", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // UpdateEvent replaces an event. Its occurrence changes are kept unless the event stops repeating.
 func (h *Handlers) UpdateEvent(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")

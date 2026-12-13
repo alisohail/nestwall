@@ -92,6 +92,28 @@
   </div>
 </div>
 
+@if (tab() === "expired") {
+  <div
+    class="filters expired-filters"
+    role="group"
+    [attr.aria-label]="'tasks.filter.expired_kind' | transloco"
+    data-testid="expired-kind-filter"
+  >
+    @for (kind of expiredKinds; track kind) {
+      <button
+        type="button"
+        class="chip"
+        [class.on]="expiredKind() === kind"
+        [attr.aria-pressed]="expiredKind() === kind"
+        [attr.data-testid]="'expired-kind-' + kind"
+        (click)="setExpiredKind(kind)"
+      >
+        {{ "tasks.filter.expired_" + kind | transloco }}
+      </button>
+    }
+  </div>
+}
+
 <div class="list-col">
   @if (actionError(); as key) {
     <app-banner tone="error">{{ key | transloco }}</app-banner>
@@ -135,7 +157,7 @@
           [class.done]="item.status === 'approved'"
           data-testid="task-row"
         >
-          @if (item.status === "to_do" && !item.archived && tab() !== "expired" && auth.can('tasks.complete')) {
+          @if (isOpenTask(item.status) && !item.archived && tab() !== "expired" && auth.can('tasks.complete')) {
             <button
               type="button"
               class="check"
@@ -235,10 +257,12 @@
               }
               }
               @if (expiresIn(item); as left) {
-                <span class="badge amber">{{
+                <span class="badge amber" data-testid="task-expiry">{{
                   "tasks.expires_in"
                     | transloco: { time: (left.key | transloco: left.params) }
                 }}</span>
+              } @else if (isOpenTask(item.status) && !item.expires_at && !item.archived && tab() !== "expired") {
+                <span class="badge" data-testid="task-expiry">{{ "tasks.expires_never" | transloco }}</span>
               }
               @if (penaltyText(item); as p) {
                 <span class="badge">{{ p.key | transloco: p.params }}</span>
@@ -331,6 +355,19 @@
                 >
               </button>
               @if (!item.archived) {
+                @if (canApproveMissed(item)) {
+                  <button
+                    type="button"
+                    class="icon-btn sm"
+                    data-testid="task-approve-missed"
+                    [attr.aria-label]="'tasks.row.approve_missed' | transloco: { title: item.title, name: memberOf(item)?.display_name ?? '' }"
+                    [attr.title]="'tasks.approve_missed.confirm' | transloco"
+                    [disabled]="approvingMissed()"
+                    (click)="pendingMissedApproval.set(item)"
+                  >
+                    <span class="material-icons" aria-hidden="true">check</span>
+                  </button>
+                }
                 @if (item.status === "to_do" && tab() !== "expired" && auth.can("tasks.manage")) {
                   <button
                     type="button"
@@ -485,6 +522,17 @@
     [busy]="markingMissed()"
     (confirmed)="confirmMissed()"
     (cancelled)="pendingMissed.set(null)"
+  />
+}
+
+@if (pendingMissedApproval(); as item) {
+  <app-task-confirm
+    [heading]="'tasks.approve_missed.heading' | transloco"
+    [message]="'tasks.approve_missed.message' | transloco: { title: item.title, name: memberOf(item)?.display_name ?? '' }"
+    [confirmLabel]="'tasks.approve_missed.confirm' | transloco"
+    [busy]="approvingMissed()"
+    (confirmed)="confirmMissedApproval()"
+    (cancelled)="pendingMissedApproval.set(null)"
   />
 }
 

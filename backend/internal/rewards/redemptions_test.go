@@ -65,7 +65,7 @@ func countLedgerType(t *testing.T, f catFixture, memberID string, entryType Entr
 
 // redeemAt requests a reward as the given actor at the given time.
 func (f catFixture) redeemAt(at time.Time, a catActor, rewardID, key string) (RedemptionResult, error) {
-	return Redeem(context.Background(), f.db, clock.FakeClock{Time: at}, f.fam.FamilyID, a.memberID, a.userID, rewardID, key)
+	return Redeem(context.Background(), f.db, clock.FakeClock{Time: at}, f.fam.FamilyID, a.memberID, a.userID, rewardID, key, "")
 }
 
 func (f catFixture) approve(a catActor, id string, expected int) (RewardRedemption, error) {
@@ -473,6 +473,7 @@ func newRedeemMux(f catFixture) *http.ServeMux {
 	h := NewHandlers(f.db, clock.FakeClock{Time: catNow}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/rewards/{id}/redeem", h.RedeemReward)
+	mux.HandleFunc("POST /api/v1/rewards/{id}/redeem-for", h.RedeemForChild)
 	mux.HandleFunc("POST /api/v1/redemptions/{id}/approve", h.ApproveRedemption)
 	mux.HandleFunc("POST /api/v1/redemptions/{id}/reject", h.RejectRedemption)
 	mux.HandleFunc("POST /api/v1/redemptions/{id}/cancel", h.CancelRedemption)
@@ -490,6 +491,51 @@ func sendAs(t *testing.T, mux *http.ServeMux, a catActor, method, target, body s
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req.WithContext(ctx))
 	return rec
+}
+
+func TestRedeemForChildUsesChildBalanceAndRecordsParent(t *testing.T) {
+	f := newCatFixture(t)
+	mux := newRedeemMux(f)
+	child := f.addChild(f.fam.FamilyID, "Ana")
+	foreignChild := f.addChild(f.other.FamilyID, "Lee")
+	ineligible := f.addChild(f.fam.FamilyID, "Sam")
+	fund(t, f, child.memberID, 60)
+	fund(t, f, ineligible.memberID, 60)
+	rw := f.create(f.parent, fmt.Sprintf(`{"name":"Movie","cost":20,"approval_required":true,"eligible_member_ids":[%q],"limit_period":"day","limit_count":1}`, child.memberID))
+	request := func(memberID, key string) *httptest.ResponseRecorder {
+		return sendAs(t, mux, f.parent, http.MethodPost, "/api/v1/rewards/"+rw.ID+"/redeem-for",
+			fmt.Sprintf(`{"member_id":%q}`, memberID), map[string]string{"Idempotency-Key": key})
+	}
+	wantStatus(t, request(f.parent.memberID, "k1"), http.StatusNotFound, "child_not_found")
+	wantStatus(t, request(foreignChild.memberID, "k1"), http.StatusNotFound, "child_not_found")
+	wantStatus(t, request(ineligible.memberID, "k1"), http.StatusNotFound, "reward_not_found")
+	rec := request(child.memberID, "k1")
+	wantStatus(t, rec, http.StatusCreated, "")
+	var res RedemptionResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.MemberID != child.memberID || res.Balance != 40 || res.Status != statusPending {
+		t.Fatalf("unexpected redemption: %+v", res)
+	}
+	wantStatus(t, request(child.memberID, "k1"), http.StatusOK, "")
+	wantStatus(t, request(child.memberID, "k2"), http.StatusConflict, "limit_reached")
+	if got := balanceOf(t, f, child.memberID); got != 40 {
+		t.Fatalf("balance after retry = %d, want 40", got)
+	}
+	var ledgerActor, auditActor string
+	if err := f.db.QueryRow(`SELECT actor_member_id FROM points_ledger WHERE reference_id = ?`, res.ID).Scan(&ledgerActor); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.QueryRow(`SELECT actor_id FROM audit_logs WHERE target_id = ? AND action = 'redemption.requested'`, res.ID).Scan(&auditActor); err != nil {
+		t.Fatal(err)
+	}
+	if ledgerActor != f.parent.memberID || auditActor != f.parent.userID {
+		t.Fatal("points ledger and audit log should attribute the request to the parent")
+	}
+	if approved, err := f.approve(f.parent, res.ID, res.Version); err != nil || approved.Status != statusApproved {
+		t.Fatalf("parent could not approve the child's pending request: %+v, %v", approved, err)
+	}
 }
 
 func TestRedemptionHTTPStatusCodes(t *testing.T) {

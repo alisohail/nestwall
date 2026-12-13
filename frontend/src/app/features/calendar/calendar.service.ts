@@ -32,6 +32,10 @@ export class CalendarService {
     return this.api.put<EventDetail>(`/api/v1/calendar/events/${id}`, body, version);
   }
 
+  updateReminders(id: string, reminders: number[], version: number): Observable<void> {
+    return this.api.put<void>(`/api/v1/calendar/events/${id}/reminders`, { reminders }, version);
+  }
+
   /** version is the event version the caller loaded. The server rejects the delete if it has changed. Repeats go with the event. */
   deleteEvent(id: string, version: number): Observable<void> {
     return this.api.delete<void>(`/api/v1/calendar/events/${id}`, version);

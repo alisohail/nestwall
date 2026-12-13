@@ -588,6 +588,34 @@ paths:
           $ref: '#/components/responses/NotFound'
         '412':
           $ref: '#/components/responses/VersionConflict'
+  /api/v1/calendar/events/{id}/reminders:
+    put:
+      summary: Replace local reminders for all occurrences, including synced events
+      description: Requires calendar.manage. An empty array clears reminders. A local override follows the event UID within its calendar until the event disappears.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reminders]
+              properties:
+                reminders:
+                  type: array
+                  items: { type: integer, minimum: 0 }
+      responses:
+        '204':
+          description: Reminders updated.
+        '409':
+          description: Linked event needs a source UID. Refresh the calendar first.
+        '412':
+          description: Event changed since it was loaded.
   /api/v1/calendar/events/{id}/occurrences/{date}:
     parameters:
       - name: id
@@ -1980,16 +2008,23 @@ paths:
         - name: status
           in: query
           required: false
-          description: Only copies with this status.
+          description: Only copies with this status. The to_do filter includes rejected copies awaiting another attempt.
           schema:
             type: string
             enum: [to_do, submitted, approved, rejected, skipped]
         - name: expired
           in: query
           required: false
-          description: When true, only to-do or rejected copies whose occurrence was missed (ran out of time). These cannot be completed any more.
+          description: When true, list missed open copies and parent-skipped copies. These cannot be completed any more.
           schema:
             type: boolean
+        - name: expired_kind
+          in: query
+          required: false
+          description: When expired=true, optionally narrow the list to missed open copies or skipped copies.
+          schema:
+            type: string
+            enum: [missed, skipped]
         - name: category
           in: query
           required: false
@@ -2433,6 +2468,68 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: The copy is not submitted (invalid_transition, params.status and params.action), or the task is archived (task_archived).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/VersionConflict'
+  /api/v1/tasks/{id}/approve-missed:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Task occurrence UUID.
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Tasks]
+      summary: Approve an expired or skipped copy
+      description: >
+        Requires `tasks.approve`. Approves the named member's `skipped` copy, or their
+        `to_do` or `rejected` copy after expiry. Does not change checklist ticks or other
+        assignees. Records a late completion, applies the task's late-points percentage
+        (full points if unset), and cancels or refunds the copy's expiry penalty.
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFHeader'
+        - name: If-Match
+          in: header
+          required: false
+          description: A quoted version, if supplied. A different shared definition version does not prevent approval of an eligible copy.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskActionRequest'
+      responses:
+        '200':
+          description: Updated task, with its new ETag
+          headers:
+            ETag:
+              description: The new task version, quoted.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The copy is not eligible for missed approval (invalid_transition), or the task is archived (task_archived).
           content:
             application/json:
               schema:
@@ -3679,8 +3776,8 @@ paths:
   /api/v1/integrations/summary:
     get:
       tags: [Integrations]
-      summary: Get the integration summary for dashboards and Home Assistant
-      description: Authenticate with an API token that carries both the `tasks:read` and `calendar:read` scopes. Without both scopes the call gets 403. The token owner must still hold the matching permissions (`tasks.view` and `calendar.view`). Data is wrapped in `data`. Task counts come from the parent dashboard. `next_events` lists up to 5 occurrences from today over the next 7 days, soonest first. Dates use the family's time zone.
+      summary: Get family and child task counts, optional child balances and calendar events
+      description: Authenticate with an API token that carries both the `tasks:read` and `calendar:read` scopes. Without both scopes the call gets 403. The token owner must still hold the matching permissions (`tasks.view` and `calendar.view`). Data is wrapped in `data`. Task counts come from the parent dashboard. The child breakdown requires family-wide `tasks.view` and `members.view`; otherwise `children` is empty. `next_events` lists up to 5 occurrences from today over the next 7 days, soonest first. Dates use the family's time zone.
       security:
         - apiToken: []
       responses:
@@ -3708,23 +3805,40 @@ paths:
                         type: integer
                       tasks_waiting_approval:
                         type: integer
+                      children:
+                        type: array
+                        description: Task counts for active children, using the same rules as the family totals. Includes children with zero task copies, ordered by display name and then member ID.
+                        items:
+                          type: object
+                          required: [member_id, member_name, tasks_due_today, tasks_done_today, tasks_overdue, tasks_waiting_approval]
+                          properties:
+                            member_id:
+                              type: string
+                              format: uuid
+                            member_name:
+                              type: string
+                            points_balance:
+                              type: integer
+                              description: Current ledger balance before pending reservations. Only included for adult token owners with family-wide rewards.view and the points:read scope.
+                            tasks_due_today:
+                              type: integer
+                            tasks_done_today:
+                              type: integer
+                            tasks_overdue:
+                              type: integer
+                            tasks_waiting_approval:
+                              type: integer
                       events_today:
                         type: integer
+                      today_events:
+                        type: array
+                        description: All wall-visible occurrences dated today, ordered by start time. The length equals events_today.
+                        items:
+                          $ref: '#/components/schemas/IntegrationEvent'
                       next_events:
                         type: array
                         items:
-                          type: object
-                          properties:
-                            title:
-                              type: string
-                            date:
-                              type: string
-                              format: date
-                            starts_at:
-                              type: string
-                              format: date-time
-                            all_day:
-                              type: boolean
+                          $ref: '#/components/schemas/IntegrationEvent'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4611,6 +4725,57 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/rewards/{id}/redeem-for:
+    post:
+      tags: [Redemptions]
+      summary: Request a reward for a child
+      description: |
+        Parent role only. The selected member must be an active child in the parent's family. The child's eligibility, balance, and redemption limits apply. Approval-required requests are pending and can be approved separately, including by the submitting parent. The child owns the request; the parent is recorded as the actor. Reuse an idempotency key only when retrying the same reward for the same child.
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/CSRFHeader'
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, maxLength: 100 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [member_id]
+              properties:
+                member_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Request replayed without spending points again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedeemResult'
+        '201':
+          description: Request created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedeemResult'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/redemptions/{id}/approve:
     parameters:
       - name: id
@@ -5063,6 +5228,20 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    IntegrationEvent:
+      type: object
+      required: [title, date, starts_at, all_day]
+      properties:
+        title:
+          type: string
+        date:
+          type: string
+          format: date
+        starts_at:
+          type: string
+          format: date-time
+        all_day:
+          type: boolean
     BadgeSettings:
       type: object
       description: Family-wide badge switches.
@@ -5840,7 +6019,7 @@ components:
           description: The calendar the event is on. A manual calendar's id, or the import's id for an event placed on an imported or linked calendar.
         imported:
           type: boolean
-          description: True when the event was written by a feed sync. Feed events are read-only. Events a user adds to an imported calendar have imported set to false and can be edited.
+          description: True when the event was written by a feed sync. Only local reminders can be changed for feed events.
         id:
           type: string
           format: uuid
@@ -6049,7 +6228,7 @@ components:
           nullable: true
         imported:
           type: boolean
-          description: True when the event came from an imported calendar feed. Imported events are read-only here.
+          description: True for feed events. Only local reminders can be changed.
         reminders:
           type: array
           description: Minutes before the start that the event's reminders fire. Only set for events.

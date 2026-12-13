@@ -25,18 +25,22 @@ func NewTaskAwards(clk clock.Clock) *TaskAwards {
 	return &TaskAwards{clock: clk}
 }
 
-// Apply posts or reverses points for one task event inside the caller's transaction. A reopen
-// reverses the award and undoes the expiry penalty for the member. The caller commits. Other event
-// types are ignored.
+// Apply posts or reverses points for one task event inside the caller's transaction. Reopening
+// or approving a missed copy also undoes its expiry penalty. Other event types are ignored.
 func (a *TaskAwards) Apply(ctx context.Context, tx *sql.Tx, e tasks.Event) error {
 	switch e.Type {
 	case tasks.EventApproved:
+		if e.ApprovedFromMissed {
+			if err := undoExpiryPenalty(ctx, tx, a.clock.Now(), e.FamilyID, e.MemberID, e.TaskID, approvedMissedReason); err != nil {
+				return err
+			}
+		}
 		return a.award(ctx, tx, e)
 	case tasks.EventReopened:
 		if err := a.reverse(ctx, tx, e); err != nil {
 			return err
 		}
-		return undoExpiryPenalty(ctx, tx, a.clock.Now(), e.FamilyID, e.MemberID, e.TaskID)
+		return undoExpiryPenalty(ctx, tx, a.clock.Now(), e.FamilyID, e.MemberID, e.TaskID, reopenedReason)
 	}
 	return nil
 }

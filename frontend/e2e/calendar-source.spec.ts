@@ -14,6 +14,7 @@ const ICS = [
   'DTSTAMP:20250101T000000Z',
   'DTSTART:20250105T090000Z',
   'DTEND:20250105T100000Z',
+  'RRULE:FREQ=WEEKLY',
   'SUMMARY:E2E assembly',
   'END:VEVENT',
   'END:VCALENDAR',
@@ -54,6 +55,17 @@ test('parent removes a calendar source and it is gone from the list', async ({ p
 
   await signIn(page, PARENT.userId, PARENT.password);
   await addIcsImport(page, CALENDAR.name);
+
+  await page.goto('/calendar');
+  const assembly = page.locator('button.ev-pill').filter({ hasText: 'E2E assembly' }).first();
+  await assembly.click();
+  await page.getByTestId('detail-edit-reminders').click();
+  await page.getByTestId('event-reminder-preset-15').click();
+  await page.getByTestId('event-save').click();
+  await expect(page.getByTestId('event-dialog')).toBeHidden();
+  await page.reload();
+  await assembly.click();
+  await expect(page.getByTestId('detail-reminders')).toContainText('15 min before');
 
   await page.goto('/settings/admin/calendars');
   const row = page.locator('.item').filter({ hasText: CALENDAR.name });

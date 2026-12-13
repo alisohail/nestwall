@@ -434,6 +434,74 @@ func TestMissedOccurrenceRefusesCompleteSkipAndTick(t *testing.T) {
 	}
 }
 
+func TestApproveMissedCreditsOnlyTheNamedCopy(t *testing.T) {
+	f := newFixture(t)
+	child := addChildMember(t, f, f.a.FamilyID)
+	sibling := addChildMember(t, f, f.a.FamilyID)
+	tk := newActionTask(t, f, true, child.memberID, sibling.memberID)
+	submitted := runAction(t, f, child, tk.ID, "complete", nil, tk.Version)
+	runAction(t, f, f.parent, tk.ID, "reject",
+		map[string]any{"member_id": child.memberID, "note": "Try again"}, submitted.Version)
+	addChecklistItem(t, f, tk.ID, "Bed made", 0)
+	execSQL(t, f.db,
+		`UPDATE task_definitions SET checklist_all_required = 1 WHERE id = (SELECT task_definition_id FROM task_occurrences WHERE id = ?)`,
+		tk.ID)
+
+	due := fixtureNow.Add(time.Hour)
+	expiry := due.Add(time.Hour)
+	setOccurrence(t, f, tk.ID, due, &expiry)
+	f.clk.now = expiry
+	if _, err := RunSchedule(context.Background(), f.db, expiry); err != nil {
+		t.Fatal(err)
+	}
+	events := recordEvents(f)
+
+	runAction(t, f, f.parent, tk.ID, "approve-missed", memberBody(child.memberID), tk.Version)
+
+	stamp := dbTime(expiry)
+	c := readCopy(t, f, tk.ID, child.memberID)
+	if c.status != statusApproved || c.late != 1 || c.note != nil ||
+		c.completedAt == nil || *c.completedAt != stamp || c.decidedAt == nil || *c.decidedAt != stamp ||
+		c.decidedBy == nil || *c.decidedBy != f.parent.memberID {
+		t.Fatalf("copy = %+v, want a new late completion and parent decision", c)
+	}
+	if got := recScalar(t, f.db, `SELECT COUNT(*) FROM task_checklist_completions`); got != "0" {
+		t.Fatalf("checklist completions = %s, want 0", got)
+	}
+	missed := listTasks(t, f, f.parent, "?expired=true").Tasks
+	done := listTasks(t, f, f.parent, "?status=approved").Tasks
+	if len(missed) != 1 || missed[0].MemberID != sibling.memberID || missed[0].Status != taskStatusToDo ||
+		len(done) != 1 || done[0].MemberID != child.memberID {
+		t.Fatalf("Missed = %+v, Done = %+v, want only the approved child to move", missed, done)
+	}
+
+	rec := f.do(t, f.parent, http.MethodPost, actionPath(tk.ID, "approve-missed"), memberBody(child.memberID), nil)
+	expectError(t, rec, http.StatusConflict, "invalid_transition")
+	if len(*events) != 1 || (*events)[0].Type != EventApproved || !(*events)[0].ApprovedFromMissed ||
+		!(*events)[0].Late || (*events)[0].ActorID != f.parent.memberID || (*events)[0].CompletedAt != stamp {
+		t.Fatalf("events = %+v, want one late approval by the parent", *events)
+	}
+}
+
+func TestApproveMissedDoesNotReplaceOrdinaryApproval(t *testing.T) {
+	f := newFixture(t)
+	child := addChildMember(t, f, f.a.FamilyID)
+	tk := newActionTask(t, f, true, child.memberID)
+	path := actionPath(tk.ID, "approve-missed")
+	body := memberBody(child.memberID)
+	expectError(t, f.do(t, f.parent, http.MethodPost, path, body, nil), http.StatusConflict, "invalid_transition")
+
+	submitted := runAction(t, f, child, tk.ID, "complete", nil, tk.Version)
+	expiry := fixtureNow.Add(time.Hour)
+	setOccurrence(t, f, tk.ID, fixtureNow, &expiry)
+	f.clk.now = expiry
+	expectError(t, f.do(t, f.parent, http.MethodPost, path, body, nil), http.StatusConflict, "invalid_transition")
+	runAction(t, f, f.parent, tk.ID, "approve", body, submitted.Version)
+	if c := readCopy(t, f, tk.ID, child.memberID); c.status != statusApproved || c.late != 0 {
+		t.Fatalf("ordinary approval changed the original completion: %+v", c)
+	}
+}
+
 func TestLateCompletionIsRecorded(t *testing.T) {
 	f := newFixture(t)
 	child := addChildMember(t, f, f.a.FamilyID)

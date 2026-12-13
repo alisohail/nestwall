@@ -15,12 +15,13 @@ import (
 type action string
 
 const (
-	actionComplete action = "complete"
-	actionApprove  action = "approve"
-	actionReject   action = "reject"
-	actionSkip     action = "skip"
-	actionReopen   action = "reopen"
-	actionWithdraw action = "withdraw"
+	actionComplete      action = "complete"
+	actionApprove       action = "approve"
+	actionApproveMissed action = "approve-missed"
+	actionReject        action = "reject"
+	actionSkip          action = "skip"
+	actionReopen        action = "reopen"
+	actionWithdraw      action = "withdraw"
 )
 
 // Assignee statuses added in M3-07. The to_do status is taskStatusToDo.
@@ -51,14 +52,15 @@ const (
 // Event describes a committed change that other packages act on. M4 posts points on
 // EventApproved and reverses them on EventReopened.
 type Event struct {
-	Type     string // EventApproved or EventReopened
-	FamilyID string
-	TaskID   string // the occurrence ID
-	MemberID string // the person whose copy changed
-	ActorID  string // the member who acted; empty when the approval was automatic
-	Late     bool   // the copy was completed after its due time
-	From     string // the copy's status before a reopen
-	Missed   bool   // the occurrence was missed when the copy was reopened
+	Type               string // EventApproved or EventReopened
+	FamilyID           string
+	TaskID             string // the occurrence ID
+	MemberID           string // the person whose copy changed
+	ActorID            string // the member who acted; empty when the approval was automatic
+	Late               bool   // the completion uses the late-points rate
+	From               string // the copy's status before a reopen
+	Missed             bool   // the occurrence was missed when the copy was reopened
+	ApprovedFromMissed bool   // an expired or skipped copy was approved directly
 	// CompletedAt is when the work was done (the stored completed_at text). It is set on
 	// EventApproved so a listener can tell one completion from a later one after a reopen.
 	CompletedAt string

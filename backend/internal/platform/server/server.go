@@ -232,6 +232,7 @@ func New(cfg *config.Config, log *slog.Logger, clk clock.Clock, pool *sql.DB, ou
 	// reopen need tasks.manage.
 	mux.Handle("POST /api/v1/tasks/{id}/complete", permMiddleware(permissions.PermTasksComplete, taskHandlers.Complete))
 	mux.Handle("POST /api/v1/tasks/{id}/approve", permMiddleware(permissions.PermTasksApprove, taskHandlers.Approve))
+	mux.Handle("POST /api/v1/tasks/{id}/approve-missed", permMiddleware(permissions.PermTasksApprove, taskHandlers.ApproveMissed))
 	mux.Handle("POST /api/v1/tasks/{id}/reject", permMiddleware(permissions.PermTasksApprove, taskHandlers.Reject))
 	mux.Handle("POST /api/v1/tasks/{id}/skip", permMiddleware(permissions.PermTasksManage, taskHandlers.Skip))
 	mux.Handle("POST /api/v1/tasks/{id}/miss", permMiddleware(permissions.PermTasksManage, taskHandlers.MarkMissedByParent))
@@ -256,6 +257,7 @@ func New(cfg *config.Config, log *slog.Logger, clk clock.Clock, pool *sql.DB, ou
 	mux.Handle("POST /api/v1/calendar/events", permMiddleware(permissions.PermCalendarManage, calendarHandlers.CreateEvent))
 	mux.HandleFunc("GET /api/v1/calendar/events/{id}", permissions.Authenticated(pool, clk)(calendarHandlers.GetEvent))
 	mux.Handle("PUT /api/v1/calendar/events/{id}", permMiddleware(permissions.PermCalendarManage, calendarHandlers.UpdateEvent))
+	mux.Handle("PUT /api/v1/calendar/events/{id}/reminders", permMiddleware(permissions.PermCalendarManage, calendarHandlers.UpdateReminders))
 	mux.Handle("DELETE /api/v1/calendar/events/{id}", permMiddleware(permissions.PermCalendarManage, calendarHandlers.DeleteEvent))
 	mux.Handle("PUT /api/v1/calendar/events/{id}/occurrences/{date}", permMiddleware(permissions.PermCalendarManage, calendarHandlers.EditOccurrence))
 	mux.Handle("DELETE /api/v1/calendar/events/{id}/occurrences/{date}", permMiddleware(permissions.PermCalendarManage, calendarHandlers.CancelOccurrence))
@@ -296,6 +298,7 @@ func New(cfg *config.Config, log *slog.Logger, clk clock.Clock, pool *sql.DB, ou
 	// Redemptions (M4-05). Redeeming needs an Idempotency-Key header. A child can redeem and cancel
 	// their own pending request. Approve and reject need rewards.approve, so children get 403.
 	mux.Handle("POST /api/v1/rewards/{id}/redeem", permMiddleware(permissions.PermRewardsRedeem, rewardHandlers.RedeemReward))
+	mux.HandleFunc("POST /api/v1/rewards/{id}/redeem-for", permissions.RequireParent(pool, clk)(rewardHandlers.RedeemForChild))
 	mux.Handle("POST /api/v1/redemptions/{id}/approve", permMiddleware(permissions.PermRewardsApprove, rewardHandlers.ApproveRedemption))
 	mux.Handle("POST /api/v1/redemptions/{id}/reject", permMiddleware(permissions.PermRewardsApprove, rewardHandlers.RejectRedemption))
 	mux.Handle("POST /api/v1/redemptions/{id}/cancel", permMiddleware(permissions.PermRewardsRedeem, rewardHandlers.CancelRedemption))

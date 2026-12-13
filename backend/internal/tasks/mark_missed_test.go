@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"context"
 	"net/http"
 	"testing"
+	"time"
 )
 
 func TestParentSkipsOpenTaskWithoutPenalty(t *testing.T) {
@@ -40,6 +42,34 @@ func TestParentSkipsOpenTaskWithoutPenalty(t *testing.T) {
 	skipped := decodeTask(t, rec.Body.Bytes())
 	rec = f.do(t, f.parent, http.MethodPost, actionPath(tk.ID, "miss"), nil, ifMatch(skipped.Version))
 	expectError(t, rec, http.StatusConflict, "task_not_open")
+}
+
+func TestExpiredListFiltersMissedAndSkippedCopies(t *testing.T) {
+	f := newFixture(t)
+	child := addChildMember(t, f, f.a.FamilyID)
+
+	missed := newActionTask(t, f, false, child.memberID)
+	due := fixtureNow.Add(time.Hour)
+	expires := due.Add(time.Hour)
+	setOccurrence(t, f, missed.ID, due, &expires)
+	f.clk.now = expires
+	if _, err := RunSchedule(context.Background(), f.db, expires); err != nil {
+		t.Fatal(err)
+	}
+
+	skipped := newActionTask(t, f, false, child.memberID)
+	runAction(t, f, f.parent, skipped.ID, "miss", nil, skipped.Version)
+
+	all := listTasks(t, f, f.parent, "?expired=true").Tasks
+	missedOnly := listTasks(t, f, f.parent, "?expired=true&expired_kind=missed").Tasks
+	skippedOnly := listTasks(t, f, f.parent, "?expired=true&expired_kind=skipped").Tasks
+	if len(all) != 2 || len(missedOnly) != 1 || missedOnly[0].ID != missed.ID ||
+		len(skippedOnly) != 1 || skippedOnly[0].ID != skipped.ID {
+		t.Fatalf("all = %+v, missed = %+v, skipped = %+v", all, missedOnly, skippedOnly)
+	}
+
+	rec := f.do(t, f.parent, http.MethodGet, tasksPath+"?expired=true&expired_kind=other", nil, nil)
+	expectStatus(t, rec, http.StatusBadRequest)
 }
 
 func TestParentSkipsOnlyNamedPersonsCopy(t *testing.T) {

@@ -51,7 +51,7 @@ type Response struct {
 // Summary holds the counts shown at the top of the dashboard.
 // TodayTotal leaves out skipped copies. TodayDone counts copies due today that the person has
 // finished: approved, or submitted and waiting for a parent. The person counts use the same rule.
-// Overdue counts to_do copies whose occurrence is past_due. WaitingApproval counts submitted copies.
+// Overdue counts open copies whose occurrence is past_due. WaitingApproval counts submitted copies.
 // WaitingRewards counts pending reward requests. PointsWeek sums the points earned this week by
 // the people in People.
 type Summary struct {
@@ -236,16 +236,17 @@ func (h *Handlers) family(ctx context.Context, memberID string) (string, string,
 	return familyID, zone, err
 }
 
+const taskCountColumns = `
+	COALESCE(SUM(CASE WHEN o.due_date = ? AND oa.status != 'skipped' THEN 1 ELSE 0 END), 0) AS today_total,
+	COALESCE(SUM(CASE WHEN o.due_date = ? AND oa.status IN ('approved', 'submitted') THEN 1 ELSE 0 END), 0) AS today_done,
+	COALESCE(SUM(CASE WHEN oa.status IN ('to_do', 'rejected') AND o.status = 'past_due' THEN 1 ELSE 0 END), 0) AS overdue,
+	COALESCE(SUM(CASE WHEN oa.status = 'submitted' THEN 1 ELSE 0 END), 0) AS waiting_approval`
+
 // summary computes the four counts in one query.
 func (h *Handlers) summary(ctx context.Context, familyID, today string) (Summary, error) {
 	var s Summary
 	err := h.db.QueryRowContext(ctx,
-		`SELECT
-			COALESCE(SUM(CASE WHEN o.due_date = ? AND oa.status != 'skipped' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN o.due_date = ? AND oa.status IN ('approved', 'submitted') THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN oa.status = 'to_do' AND o.status = 'past_due' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN oa.status = 'submitted' THEN 1 ELSE 0 END), 0)
-		`+copyBase,
+		`SELECT `+taskCountColumns+` `+copyBase,
 		today, today, familyID,
 	).Scan(&s.TodayTotal, &s.TodayDone, &s.Overdue, &s.WaitingApproval)
 	return s, err
@@ -255,6 +256,52 @@ func (h *Handlers) summary(ctx context.Context, familyID, today string) (Summary
 // other packages, such as the integration summary, reuse the same numbers.
 func (h *Handlers) TodayCounts(ctx context.Context, familyID, today string) (Summary, error) {
 	return h.summary(ctx, familyID, today)
+}
+
+// ChildTaskCounts holds the dashboard task counts for one active child.
+type ChildTaskCounts struct {
+	MemberID        string
+	MemberName      string
+	PointsBalance   *int
+	TodayTotal      int
+	TodayDone       int
+	Overdue         int
+	WaitingApproval int
+}
+
+// TodayCountsByChild uses the same rules as TodayCounts, including children with no task copies.
+func (h *Handlers) TodayCountsByChild(ctx context.Context, familyID, today string, includePoints bool) ([]ChildTaskCounts, error) {
+	rows, err := h.db.QueryContext(ctx,
+		`WITH counts AS (
+		    SELECT fm.id AS member_id, `+taskCountColumns+` `+copyBase+` AND u.is_child = 1
+		    GROUP BY fm.id
+		)
+		SELECT fm.id, u.display_name, COALESCE(counts.today_total, 0), COALESCE(counts.today_done, 0),
+		       COALESCE(counts.overdue, 0), COALESCE(counts.waiting_approval, 0),
+		       CASE WHEN ? THEN (SELECT COALESCE(SUM(l.amount), 0) FROM points_ledger l
+		                         WHERE l.family_id = fm.family_id AND l.family_member_id = fm.id) END
+		  FROM family_members fm
+		  JOIN users u ON u.id = fm.user_id
+		  LEFT JOIN counts ON counts.member_id = fm.id
+		 WHERE fm.family_id = ? AND fm.status = 'active' AND u.is_child = 1
+		 ORDER BY u.display_name, fm.id`,
+		today, today, familyID, includePoints, familyID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	children := []ChildTaskCounts{}
+	for rows.Next() {
+		var child ChildTaskCounts
+		if err := rows.Scan(&child.MemberID, &child.MemberName, &child.TodayTotal, &child.TodayDone,
+			&child.Overdue, &child.WaitingApproval, &child.PointsBalance); err != nil {
+			return nil, err
+		}
+		children = append(children, child)
+	}
+	return children, rows.Err()
 }
 
 // items returns copies for the band. condition is an extra WHERE clause that starts with AND.
@@ -332,7 +379,7 @@ func (h *Handlers) people(ctx context.Context, familyID, today, weekStart, weekE
 func (h *Handlers) overdueByMember(ctx context.Context, familyID string) (map[string]int, error) {
 	rows, err := h.db.QueryContext(ctx,
 		`SELECT fm.id, COUNT(*)
-		   `+copyBase+` AND oa.status = 'to_do' AND o.status = 'past_due'
+		   `+copyBase+` AND oa.status IN ('to_do', 'rejected') AND o.status = 'past_due'
 		  GROUP BY fm.id`,
 		familyID,
 	)

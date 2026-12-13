@@ -120,10 +120,11 @@ func TestCreateShowsTokenOnceAndStoresOnlyHash(t *testing.T) {
 func TestCreateRejectsBadInput(t *testing.T) {
 	f := setup(t)
 	cases := map[string]string{
-		"unknown scope": `{"name":"x","scopes":["admin:all"],"expires_in_days":30}`,
-		"no scopes":     `{"name":"x","scopes":[],"expires_in_days":30}`,
-		"bad expiry":    `{"name":"x","scopes":["tasks:read"],"expires_in_days":7}`,
-		"empty name":    `{"name":"  ","scopes":["tasks:read"],"expires_in_days":30}`,
+		"unknown scope":   `{"name":"x","scopes":["admin:all"],"expires_in_days":30}`,
+		"no scopes":       `{"name":"x","scopes":[],"expires_in_days":30}`,
+		"bad expiry":      `{"name":"x","scopes":["tasks:read"],"expires_in_days":7}`,
+		"negative expiry": `{"name":"x","scopes":["tasks:read"],"expires_in_days":-1}`,
+		"empty name":      `{"name":"  ","scopes":["tasks:read"],"expires_in_days":30}`,
 	}
 	for name, body := range cases {
 		req := f.asMember(httptest.NewRequest(http.MethodPost, "/api/v1/settings/api-tokens", strings.NewReader(body)), f.family.MemberID)
@@ -208,6 +209,37 @@ func TestRequireRejectsExpiredToken(t *testing.T) {
 	f.clk.Time = f.clk.Time.Add(31 * 24 * time.Hour)
 	if rec := call(f.guarded("tasks:read"), raw); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expired token status %d, want 401", rec.Code)
+	}
+}
+
+func TestNeverExpiringTokenKeepsWorkingAndListsNullExpiry(t *testing.T) {
+	f := setup(t)
+	raw, id := f.create(t, `{"name":"Wall","scopes":["tasks:read"],"expires_in_days":0}`)
+	f.clk.Time = f.clk.Time.AddDate(50, 0, 0)
+	if rec := call(f.guarded("tasks:read"), raw); rec.Code != http.StatusOK {
+		t.Fatalf("never-expiring token status %d after 50 years, want 200", rec.Code)
+	}
+
+	rec := httptest.NewRecorder()
+	f.h.List(rec, f.asMember(httptest.NewRequest(http.MethodGet, "/api/v1/settings/api-tokens", nil), f.family.MemberID))
+	var list struct {
+		Items []struct {
+			ID        string          `json:"id"`
+			ExpiresAt json.RawMessage `json:"expires_at"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(list.Items) != 1 || list.Items[0].ID != id || string(list.Items[0].ExpiresAt) != "null" {
+		t.Fatalf("expected one token with null expiry, got %s", rec.Body.String())
+	}
+
+	revoke := f.asMember(httptest.NewRequest(http.MethodPost, "/api/v1/settings/api-tokens/"+id+"/revoke", nil), f.family.MemberID)
+	revoke.SetPathValue("id", id)
+	f.h.Revoke(httptest.NewRecorder(), revoke)
+	if rec := call(f.guarded("tasks:read"), raw); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked never-expiring token status %d, want 401", rec.Code)
 	}
 }
 

@@ -13,7 +13,7 @@ This guide covers building the debug APK, installing it, and the prerequisites. 
 
 | Tool | Version | Notes |
 | --- | --- | --- |
-| Node.js | 20 or newer | Installs the Capacitor CLI |
+| Node.js | 22 or newer | Required by the Capacitor CLI and used by the Android release workflow |
 | JDK | 21 | Set `JAVA_HOME` to the JDK folder |
 | Android SDK | platform 36, build-tools 36.0.0, platform-tools | Set `ANDROID_HOME` |
 

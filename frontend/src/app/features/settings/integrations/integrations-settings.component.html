@@ -60,7 +60,13 @@
                     <span class="muted">{{ 'settings.integrations.tokens.never' | transloco }}</span>
                   }
                 </td>
-                <td>{{ expiresLabel(token) }}</td>
+                <td>
+                  @if (expiresLabel(token); as when) {
+                    {{ when }}
+                  } @else {
+                    <span class="muted" data-testid="token-never-expires">{{ 'settings.integrations.tokens.never' | transloco }}</span>
+                  }
+                </td>
                 <td class="actions-cell">
                   @if (canManage()) {
                     <button
@@ -145,10 +151,13 @@
           <select id="token-expiry" class="select expiry" [ngModel]="expiryDays()" (ngModelChange)="expiryDays.set(+$event)">
             @for (days of expiryOptions; track days) {
               <option [ngValue]="days">
-                {{ (days === 365 ? 'settings.integrations.expiry.year' : 'settings.integrations.expiry.days') | transloco: { days } }}
+                {{ expiryKey(days) | transloco: { days } }}
               </option>
             }
           </select>
+          @if (expiryDays() === 0) {
+            <span class="hint" data-testid="token-never-hint">{{ 'settings.integrations.expiry.never_hint' | transloco }}</span>
+          }
         </div>
 
         @if (modalError(); as key) {

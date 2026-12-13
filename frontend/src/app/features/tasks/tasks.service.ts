@@ -37,6 +37,7 @@ export class TasksService {
     if (params.limit) query.set("limit", String(params.limit));
     if (params.archived) query.set("archived", "true");
     if (params.expired) query.set("expired", "true");
+    if (params.expiredKind) query.set("expired_kind", params.expiredKind);
     const qs = query.toString();
     return this.api.get<ListTasksResponse>(
       `/api/v1/tasks${qs ? `?${qs}` : ""}`,
@@ -86,6 +87,12 @@ export class TasksService {
       { member_id: memberId },
       version,
     );
+  }
+
+  approveMissed(id: string, memberId: string): Observable<Task> {
+    return this.api.post<Task>(`/api/v1/tasks/${id}/approve-missed`, {
+      member_id: memberId,
+    });
   }
 
   /** Sends a submitted copy back with a required note. version is optional; when given it is sent as If-Match. */

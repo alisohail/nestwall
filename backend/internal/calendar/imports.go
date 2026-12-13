@@ -260,18 +260,67 @@ func insertImportEvents(ctx context.Context, tx *sql.Tx, familyID, userID, impor
 		return err
 	}
 	target := calendarTarget{sourceID: sourceID, importID: &importID}
-	for _, s := range series {
-		eventID := ids.New()
-		if err := insertEvent(ctx, tx, familyID, userID, eventID, target, true, s.Event, now); err != nil {
+	// Keep the event ID for matching UIDs so reminder arming and delivery history survive sync.
+	type priorEvent struct {
+		id         string
+		version    int
+		overridden bool
+	}
+	prior := make(map[string]priorEvent)
+	rows, err := tx.QueryContext(ctx, `SELECT id, feed_uid, version, reminders_overridden
+		FROM calendar_events WHERE family_id = ? AND import_id = ? AND feed_uid IS NOT NULL`, familyID, importID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var old priorEvent
+		var uid string
+		if err := rows.Scan(&old.id, &uid, &old.version, &old.overridden); err != nil {
+			rows.Close()
 			return err
 		}
-		if len(memberIDs) > 0 {
-			if err := replaceMembers(ctx, tx, familyID, eventID, memberIDs, now); err != nil {
+		prior[uid] = old
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM calendar_events
+		WHERE family_id = ? AND import_id = ? AND feed_uid IS NULL`, familyID, importID); err != nil {
+		return err
+	}
+	for _, s := range series {
+		old, exists := prior[s.UID]
+		delete(prior, s.UID)
+		eventID := old.id
+		if !exists {
+			eventID = ids.New()
+			if err := insertEvent(ctx, tx, familyID, userID, eventID, target, true, s.Event, now); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE calendar_events SET feed_uid = NULLIF(?, '') WHERE id = ?`, s.UID, eventID); err != nil {
+				return err
+			}
+		} else {
+			ok, err := updateEvent(ctx, tx, familyID, eventID, old.version, target, s.Event, now)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errors.New("calendar event changed during sync")
+			}
+			if err := deleteExceptions(ctx, tx, familyID, eventID); err != nil {
 				return err
 			}
 		}
-		if err := replaceReminders(ctx, tx, familyID, eventID, s.Event.reminders, s.Event.timing.startsAt, now, s.Event.rule != nil, true); err != nil {
+		if err := replaceMembers(ctx, tx, familyID, eventID, memberIDs, now); err != nil {
 			return err
+		}
+		if !old.overridden {
+			if err := replaceReminders(ctx, tx, familyID, eventID, s.Event.reminders, s.Event.timing.startsAt, now, s.Event.rule != nil, !exists); err != nil {
+				return err
+			}
 		}
 		// Cancellations go first, so an override for the same date replaces them.
 		for _, date := range s.Cancelled {
@@ -284,6 +333,11 @@ func insertImportEvents(ctx context.Context, tx *sql.Tx, familyID, userID, impor
 			if err := upsertException(ctx, tx, familyID, eventID, e.Date, &occurrence, now); err != nil {
 				return err
 			}
+		}
+	}
+	for _, old := range prior {
+		if _, err := deleteEvent(ctx, tx, familyID, old.id, old.version); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -23,6 +23,7 @@ import {
   formatDay,
   formatTime,
   groupTasks,
+  isOpenTask,
   penaltyPoints,
   remaining,
   statusForTab,
@@ -61,6 +62,7 @@ interface ViewTarget {
     styleUrl: './tasks.component.scss'
 })
 export class TasksComponent {
+  readonly isOpenTask = isOpenTask;
   private service = inject(TasksService);
   private family = inject(FamilyService);
   private route = inject(ActivatedRoute);
@@ -81,12 +83,14 @@ export class TasksComponent {
   today = signal(todayIso(new Date(), this.auth.currentUser()?.family?.timezone));
 
   readonly tabs = TASK_TABS;
+  readonly expiredKinds = ['all', 'missed', 'skipped'] as const;
   /** Count per tab, or null until the first load. A tab shows no count while it is null. */
   tabCounts = signal<TaskTabCounts | null>(null);
   memberFilter = signal('');
   tab = signal<TaskTab>('today');
   bonusTab = signal(false);
   categoryFilter = signal('');
+  expiredKind = signal<'all' | 'missed' | 'skipped'>('all');
 
   viewing = signal<ViewTarget | null>(null);
   pendingComplete = signal<TaskListItem | null>(null);
@@ -94,6 +98,8 @@ export class TasksComponent {
   pendingArchive = signal<TaskListItem | null>(null);
   pendingMissed = signal<TaskListItem | null>(null);
   markingMissed = signal(false);
+  pendingMissedApproval = signal<TaskListItem | null>(null);
+  approvingMissed = signal(false);
   pendingDelete = signal<TaskListItem | null>(null);
   deleting = signal(false);
   restoringId = signal<string | null>(null);
@@ -191,6 +197,11 @@ export class TasksComponent {
     this.reload();
   }
 
+  setExpiredKind(value: 'all' | 'missed' | 'skipped'): void {
+    this.expiredKind.set(value);
+    this.reload();
+  }
+
   view(item: TaskListItem): void {
     this.viewing.set({ taskId: item.id, memberId: item.member_id });
   }
@@ -200,14 +211,14 @@ export class TasksComponent {
   }
 
   askComplete(item: TaskListItem): void {
-    if (item.status === 'to_do' && !item.archived) this.pendingComplete.set(item);
+    if (isOpenTask(item.status) && !item.archived) this.pendingComplete.set(item);
   }
 
   /** A step can be ticked on the signed-in member's own copy, or on another member's copy with tasks.manage. Archived tasks cannot change. */
   canTickStep(item: TaskListItem): boolean {
     if (item.archived) return false;
     if (!this.auth.can('tasks.complete')) return false;
-    if (item.status !== 'to_do' && item.status !== 'rejected') return false;
+    if (!isOpenTask(item.status)) return false;
     const own = item.member_id === this.auth.currentUser()?.family?.member_id;
     return own || this.auth.can('tasks.manage');
   }
@@ -288,6 +299,31 @@ export class TasksComponent {
     });
   }
 
+  canApproveMissed(item: TaskListItem): boolean {
+    return this.tab() === 'expired' && !item.archived && this.auth.can('tasks.approve') &&
+      (isOpenTask(item.status) || item.status === 'skipped');
+  }
+
+  confirmMissedApproval(): void {
+    const item = this.pendingMissedApproval();
+    if (!item || this.approvingMissed()) return;
+    this.approvingMissed.set(true);
+    this.actionError.set(null);
+    this.service.approveMissed(item.id, item.member_id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.approvingMissed.set(false);
+        this.pendingMissedApproval.set(null);
+        this.refresh();
+      },
+      error: (err) => {
+        this.approvingMissed.set(false);
+        this.pendingMissedApproval.set(null);
+        this.actionError.set(taskErrorKey(err));
+        this.refresh();
+      },
+    });
+  }
+
   /** Permanently deletes an archived task. A stale version refreshes the list so the user sees the latest copy. */
   confirmDelete(): void {
     const item = this.pendingDelete();
@@ -359,7 +395,7 @@ export class TasksComponent {
   }
 
   isOverdue(item: TaskListItem): boolean {
-    return !item.archived && item.status === 'to_do' && Date.parse(item.due_at) < Date.now();
+    return !item.archived && isOpenTask(item.status) && Date.parse(item.due_at) < Date.now();
   }
 
   /** Archive date for an archived row, in the family time zone. */
@@ -369,7 +405,7 @@ export class TasksComponent {
   }
 
   expiresIn(item: TaskListItem) {
-    return item.status === 'to_do' && item.expires_at ? remaining(item.expires_at) : null;
+    return isOpenTask(item.status) && item.expires_at ? remaining(item.expires_at) : null;
   }
 
   penaltyText(item: TaskListItem): { key: string; params: Record<string, number> } | null {
@@ -420,6 +456,8 @@ export class TasksComponent {
     this.listError.set(null);
     this.loadState.set('loading');
     this.loadCounts();
+    const selectedExpiredKind = this.expiredKind();
+    const expiredKind = selectedExpiredKind === 'all' ? undefined : selectedExpiredKind;
     this.service
       .list({
         member: this.memberFilter() || undefined,
@@ -428,6 +466,7 @@ export class TasksComponent {
         category: this.categoryFilter() || undefined,
         archived: this.tab() === 'archived' || undefined,
         expired: this.tab() === 'expired' || undefined,
+        expiredKind: this.tab() === 'expired' ? expiredKind : undefined,
         cursor: this.pageCursors[page] ?? null,
         limit: PAGE_SIZE,
       })

@@ -111,7 +111,7 @@ describe('RewardsComponent', () => {
             providers: [
                 provideRouter([]),
                 { provide: RewardsService, useValue: api },
-                { provide: AuthService, useValue: { isChild: () => isChild } as unknown as AuthService },
+                { provide: AuthService, useValue: { isChild: () => isChild, isParent: () => !isChild } as unknown as AuthService },
                 { provide: FamilyService, useValue: { listMembers: () => of({ members: [] }) } as unknown as FamilyService },
             ],
         }).compileComponents();

@@ -93,6 +93,13 @@ export class RewardsService {
     });
   }
 
+  /** Parent: request a reward using the selected child's points. */
+  redeemForChild(rewardId: string, memberId: string, idempotencyKey: string): Observable<RedeemResult> {
+    return this.api.post<RedeemResult>(`/api/v1/rewards/${rewardId}/redeem-for`, { member_id: memberId }, undefined, {
+      'Idempotency-Key': idempotencyKey,
+    });
+  }
+
   /** Cancels a pending request of your own. version is the request version the cancel is based on. */
   cancel(redemptionId: string, version: number): Observable<RedeemResult> {
     return this.api.post<RedeemResult>(`/api/v1/redemptions/${redemptionId}/cancel`, {}, version);

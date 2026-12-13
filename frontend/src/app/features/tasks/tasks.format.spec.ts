@@ -71,6 +71,7 @@ describe("tasks format", () => {
 
   it("groups open copies past their due time as overdue", () => {
     const now = Date.parse("2026-10-09T18:00:00Z");
+    expect(dayGroup(item({ status: "rejected" }), "2026-10-09", now)).toBe("overdue");
     expect(
       dayGroup(item({ due_at: "2026-10-09T17:00:00Z" }), "2026-10-09", now),
     ).toBe("overdue");

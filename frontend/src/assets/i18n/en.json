@@ -711,6 +711,8 @@
       "scope_series": "Whole series",
       "scope_occurrence_hint": "Only the title, date and time change. People and repeat stay as they are.",
       "reminders": "Reminders",
+      "synced_reminders": "This reminder replaces calendar alerts in NestWall for all occurrences. It stays through syncs without changing the source calendar.",
+      "sync_first": "Sync this calendar first. The source must provide a stable event ID.",
       "reminders_hint": "The people on this event get an in-app reminder before it starts.",
       "reminders_past": "Some reminders are already past for this start time. They will not be sent.",
       "reminders_occurrence_hint": "Reminders belong to the whole event. Change them from the whole series.",
@@ -768,6 +770,7 @@
     },
     "detail": {
       "kind_event": "Event",
+      "kind_birthday": "Birthday",
       "kind_task": "Task deadline",
       "close": "Close",
       "edit": "Edit",
@@ -1282,7 +1285,19 @@
       "sent": "Request sent."
     },
     "parent": {
-      "soon": "Parent rewards are coming soon."
+      "soon": "Parent rewards are coming soon.",
+      "action": "Request for child",
+      "title": "Request {{ name }} for a child",
+      "child": "Child",
+      "select_child": "Select a child",
+      "hold": "{{ count }} points will be held from the child's balance until approval.",
+      "spend": "{{ count }} points will be spent from the child's balance immediately.",
+      "pending": "Request sent. It is waiting in Approvals.",
+      "redeemed": "Reward redeemed for the child.",
+      "insufficient_points": "This child does not have enough points for the reward.",
+      "limit_reached": "This child has reached the limit for the reward.",
+      "child_not_found": "This child is no longer an active member.",
+      "reward_not_found": "This reward is no longer available to this child."
     },
     "entry": {
       "task_award": "Task completed",
@@ -2295,7 +2310,7 @@
         "title": "Home Assistant",
         "badge": "Guide",
         "intro": "Add this to configuration.yaml. Then add a secret named nestwall_bearer to secrets.yaml with the value Bearer followed by your token.",
-        "scopes": "The sensor needs the tasks:read and calendar:read scopes.",
+        "scopes": "The sensor needs tasks:read and calendar:read. Select points:read to include children's point balances.",
         "host_note": "The address below is the one you are using now. Change it if Home Assistant reaches NestWall another way."
       },
       "tokens": {
@@ -2311,9 +2326,9 @@
         "never": "Never",
         "revoke": "Revoke",
         "revoke_yes": "Yes, revoke",
-        "revoke_confirm": "Revoke {name}? Anything using this token will stop working straight away.",
-        "revoked": "Revoked {name}.",
-        "limit": "Each token has only the scopes you choose and expires automatically. Revoking a token cuts off its access at once."
+        "revoke_confirm": "Revoke {{name}}? Anything using this token will stop working straight away.",
+        "revoked": "Revoked {{name}}.",
+        "limit": "Each token has only the scopes you choose. Tokens expire on the date you pick unless you choose Never. Revoking a token cuts off its access at once."
       },
       "modal": {
         "title": "Create API token",
@@ -2331,8 +2346,10 @@
         "done": "Done"
       },
       "expiry": {
-        "days": "{days} days",
-        "year": "1 year"
+        "days": "{{days}} days",
+        "year": "1 year",
+        "never": "Never",
+        "never_hint": "The token works until you revoke it. Revoke it here if the device is lost or replaced."
       }
     },
     "wall": {
@@ -2775,14 +2792,18 @@
       "upcoming": "Upcoming",
       "submitted": "Waiting approval",
       "approved": "Done",
-      "expired": "Missed",
+      "expired": "Missed & skipped",
       "archived": "Archived"
     },
     "filter": {
       "member": "Filter by person",
       "everyone": "Everyone",
       "category": "Filter by category",
-      "category_all": "All categories"
+      "category_all": "All categories",
+      "expired_kind": "Filter missed and skipped tasks",
+      "expired_all": "All",
+      "expired_missed": "Missed",
+      "expired_skipped": "Skipped"
     },
     "status": {
       "to_do": "To do",
@@ -2819,6 +2840,7 @@
     "row": {
       "complete": "Mark “{{title}}” as done",
       "mark_skipped": "Mark “{{title}}” as skipped for {{name}}",
+      "approve_missed": "Approve “{{title}}” for {{name}}",
       "edit": "Edit “{{title}}”",
       "delete": "Delete “{{title}}”",
       "delete_permanent": "Delete “{{title}}” permanently",
@@ -2827,6 +2849,7 @@
       "archived_on": "Archived {{date}}"
     },
     "expires_in": "Expires in {{time}}",
+    "expires_never": "Expires: Never",
     "duration": {
       "days_hours": "{{days}} d {{hours}} h",
       "hours": "{{hours}} h",
@@ -2859,6 +2882,11 @@
       "heading": "Marked skipped?",
       "message": "Mark “{{title}}” as skipped for {{name}}? They will not get a penalty, and other people on this task are not affected.",
       "confirm": "Mark as skipped"
+    },
+    "approve_missed": {
+      "heading": "Approve from Missed?",
+      "message": "Approve “{{title}}” for {{name}}? This uses the task’s late-points rate and refunds any points they lost when it expired. Unchecked steps stay unchecked.",
+      "confirm": "Approve"
     },
     "delete_permanent": {
       "heading": "Delete “{{title}}” permanently?",

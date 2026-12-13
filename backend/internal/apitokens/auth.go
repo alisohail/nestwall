@@ -16,6 +16,14 @@ import (
 	"nestwall/backend/internal/platform/web"
 )
 
+type scopesKey struct{}
+
+// HasScope checks the token grant only. Optional fields must also check the owner's current permission.
+func HasScope(ctx context.Context, scope string) bool {
+	granted, _ := ctx.Value(scopesKey{}).([]string)
+	return slices.Contains(granted, scope)
+}
+
 // Require wraps a handler so that it accepts only a live API token that carries scope. The token's owner
 // must still be an active family member who holds the permission behind the scope, so a token never
 // outlives the owner's access. It panics when scope is unknown, because that is a wiring mistake.
@@ -84,6 +92,7 @@ func Require(db *sql.DB, clk clock.Clock, scope string) func(next http.HandlerFu
 				return
 			}
 
+			ctx = context.WithValue(ctx, scopesKey{}, granted)
 			ctx = context.WithValue(ctx, permissions.ContextKeyFamilyMemberID, memberID)
 			ctx = context.WithValue(ctx, permissions.ContextKeyUserID, userID)
 			next(w, r.WithContext(ctx))

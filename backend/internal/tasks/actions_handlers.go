@@ -18,12 +18,13 @@ const maxDecisionNote = 500
 
 // auditNames maps each action to the name written to the audit log.
 var auditNames = map[action]string{
-	actionComplete: "task.completed",
-	actionApprove:  "task.approved",
-	actionReject:   "task.rejected",
-	actionSkip:     "task.skipped",
-	actionReopen:   "task.reopened",
-	actionWithdraw: "task.withdrawn",
+	actionComplete:      "task.completed",
+	actionApprove:       "task.approved",
+	actionApproveMissed: "task.approved",
+	actionReject:        "task.rejected",
+	actionSkip:          "task.skipped",
+	actionReopen:        "task.reopened",
+	actionWithdraw:      "task.withdrawn",
 }
 
 // actionRequest is the body of the actions that act on another member's copy. Complete takes an
@@ -54,6 +55,11 @@ func (h *Handlers) Complete(w http.ResponseWriter, r *http.Request) {
 // Approve accepts a submitted copy. Requires tasks.approve.
 func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request) {
 	h.perform(w, r, actionApprove)
+}
+
+// ApproveMissed approves one expired or skipped copy directly. Requires tasks.approve.
+func (h *Handlers) ApproveMissed(w http.ResponseWriter, r *http.Request) {
+	h.perform(w, r, actionApproveMissed)
 }
 
 // Reject sends a submitted copy back with a required note. Requires tasks.approve.
@@ -179,9 +185,9 @@ func (h *Handlers) perform(w http.ResponseWriter, r *http.Request, act action) {
 	}
 	// The task version is shared by every person's copy and every occurrence of a series, so it
 	// moves whenever any copy changes. A decision is guarded by the copy itself instead: setCopy
-	// only writes while the copy is still submitted. Without this, approving several copies of
-	// the same task in a row would fail after the first one.
-	if act == actionApprove || act == actionReject {
+	// only writes while the copy is still in the expected status. Without this, approving several
+	// copies of the same task in a row would fail after the first one.
+	if act == actionApprove || act == actionApproveMissed || act == actionReject {
 		if _, err := parseIfMatch(r); err != nil {
 			web.RespondError(w, http.StatusBadRequest, "bad_request", "Invalid If-Match header", nil)
 			return
@@ -207,6 +213,10 @@ func (h *Handlers) perform(w http.ResponseWriter, r *http.Request, act action) {
 	approval := current.ApprovalRequired != nil && *current.ApprovalRequired
 
 	to, ok := nextStatus(target.Status, act, approval)
+	if act == actionApproveMissed && (target.Status == statusSkipped ||
+		(missed && (target.Status == taskStatusToDo || target.Status == statusRejected))) {
+		to, ok = statusApproved, true
+	}
 	// A to_do copy whose occurrence was missed can be reopened into a new grace period.
 	windowReopen := !ok && act == actionReopen && target.Status == taskStatusToDo && missed
 	if windowReopen {
@@ -298,6 +308,13 @@ func (h *Handlers) perform(w http.ResponseWriter, r *http.Request, act action) {
 			if to == statusApproved {
 				change.decidedAt = &stamp
 			}
+		case actionApproveMissed:
+			// Direct approval credits a new late completion without ticking checklist items.
+			completedLate = true
+			change.completedAt = &stamp
+			change.completedLate = true
+			change.decidedAt = &stamp
+			change.decidedBy = &actorID
 		case actionApprove, actionReject:
 			// Approval and rejection keep when the work was done and whether it was late.
 			prior, err := readCopyTimes(ctx, tx, familyID, occ.id, targetID)
@@ -342,9 +359,12 @@ func (h *Handlers) perform(w http.ResponseWriter, r *http.Request, act action) {
 	}
 
 	var events []Event
-	if act == actionApprove || (act == actionComplete && to == statusApproved) {
-		e := Event{Type: EventApproved, FamilyID: familyID, TaskID: id, MemberID: targetID, Late: completedLate, CompletedAt: completedAt}
-		if act == actionApprove {
+	if act == actionApprove || act == actionApproveMissed || (act == actionComplete && to == statusApproved) {
+		e := Event{
+			Type: EventApproved, FamilyID: familyID, TaskID: id, MemberID: targetID,
+			Late: completedLate, CompletedAt: completedAt, ApprovedFromMissed: act == actionApproveMissed,
+		}
+		if act != actionComplete {
 			e.ActorID = actorID
 		}
 		events = append(events, e)
