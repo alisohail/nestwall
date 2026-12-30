@@ -51,7 +51,7 @@
     "@ngneat/transloco": {
       "glob": "^14.0.7"
     },
-    "minimatch": "^11.0.13",
+    "minimatch": "^11.0.31",
     "cross-spawn": "^7.1.2"
   },
   "allowScripts": {
